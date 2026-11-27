@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { kycTypesForUser, kycTypeLabel } from '../../config/departments';
+import { KYC_LINK_VALID_DAYS } from '../../config/kyc';
 
 /**
  * "Generate KYC Link" — the second, independent way to add a vendor.
@@ -71,7 +72,7 @@ const KycRequestModal = ({ onClose, onGenerate, onMarkSent, user }) => {
     const body = encodeURIComponent(
       'Hello,\n\nPlease complete your vendor registration using the secure link below:\n\n' +
       `${result.kycLink}\n\n` +
-      'The link is unique to you and will expire in 30 days.\n\nRegards,\nOmTrax'
+      `The link is unique to you and will expire in ${KYC_LINK_VALID_DAYS} days.\n\nRegards,\nOmTrax`
     );
     window.open(`mailto:?subject=${subject}&body=${body}`, '_blank');
     share('email');
@@ -194,7 +195,7 @@ const KycRequestModal = ({ onClose, onGenerate, onMarkSent, user }) => {
                   </button>
                 </div>
                 <p className="text-[11px] text-gray-500 mt-1.5">
-                  Expires in 30 days and locks once submitted. The vendor needs no CRM login.
+                  Expires in {KYC_LINK_VALID_DAYS} days and locks once submitted. The vendor needs no CRM login.
                 </p>
               </div>
 

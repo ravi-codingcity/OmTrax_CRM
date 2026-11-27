@@ -2,6 +2,10 @@
 // The backend is the enforcement point; these exist so the UI can validate
 // early and give the vendor fast, clear feedback.
 
+// How long a KYC link stays usable after it is generated (mirrors
+// TOKEN_TTL_DAYS in the backend, which sets the actual expiry date)
+export const KYC_LINK_VALID_DAYS = 60;
+
 // --- File restrictions -----------------------------------------------------
 
 export const MAX_FILE_MB = 1;
@@ -141,9 +145,9 @@ export const documentsFor = (documents, gstValue) =>
  * backend stays authoritative; this only covers a failed fetch.
  */
 export const OTHER_SERVICES = [
-  // The four most-used Operations services lead the list; the rest follow
+  // The most-used Operations services lead the list; the rest follow
   // alphabetically. Mirrors OTHER_SERVICES in the backend's kycConstants.js.
-  'Transportation', 'Loading and Unloading', 'Labour', 'Handy Man',
+  'Transportation', 'Car Transportation', 'Loading and Unloading', 'Labour', 'Handy Man',
   'AMC', 'Air & Sea Freight and Custom Clearance', 'Furniture & Fixtures',
   'Insurance', 'Office Equipment', 'Packing Material', 'Postage & Courier',
   'Printing & Stationary', 'Professional', 'Relocation Charges', 'Rent / Lease',
@@ -164,6 +168,13 @@ export const INDIAN_STATES = [
   'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir',
   'Ladakh', 'Lakshadweep', 'Puducherry',
 ];
+
+// A Service Location meaning "throughout India", offered first in the Service
+// Locations dropdown. Not a state: it stands alone and takes no cities, and it
+// is never offered where a real state is needed (other-state GST). Mirrors
+// ALL_INDIA in the backend's indiaLocations.js.
+export const ALL_INDIA = 'All India';
+export const isAllIndia = (value) => String(value ?? '').trim().toLowerCase() === ALL_INDIA.toLowerCase();
 
 // City suggestions per State / UT. A convenience for the dropdown only — the
 // vendor may type a city that is not listed, so cities are never validated

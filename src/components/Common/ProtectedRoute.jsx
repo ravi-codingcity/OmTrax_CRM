@@ -11,6 +11,7 @@ const ProtectedRoute = ({ children, requiredRole, requiredDepartment, allowWitho
     ({
       hr: '/hr/dashboard',
       purchase: '/purchase/dashboard',
+      warehouse: '/warehouse/dashboard',
       finance: '/finance/dashboard',
       director: '/director/dashboard',
     }[activeDepartment] || '/sales/new-entry');

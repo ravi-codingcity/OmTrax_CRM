@@ -1,9 +1,10 @@
 import { useState, useMemo } from 'react';
 import {
   kycStatusMeta, kycDepartmentLabel, fmtDate, fmtDateTime, canReviewKyc,
-  openCorrection, latestCorrection,
+  openCorrection, latestCorrection, canManageVendorCode,
 } from '../../config/finance';
 import { canGenerateCorrectionLink } from '../../config/departments';
+import { isAllIndia } from '../../config/kyc';
 import KycDocumentList from './KycDocumentList';
 
 const Row = ({ label, value, mono = false }) => (
@@ -37,6 +38,8 @@ const TabBtn = ({ id, children, count, active, onSelect }) => (
 const KycReviewPanel = ({
   vendor, currentUser, onClose, onStartReview, onDecide,
   onRequestCorrection = null, onOpenCorrection = null,
+  // Finance, admin, director only: open Add / Change Vendor Code for this vendor
+  onVendorCode = null,
 }) => {
   const [tab, setTab] = useState('details');
   const [remarks, setRemarks] = useState('');
@@ -128,6 +131,35 @@ const KycReviewPanel = ({
             <p className="text-xs text-gray-500 mt-0.5">
               {vendor.companyName || '—'} · {kycDepartmentLabel(vendor.kycType)}
             </p>
+            {/* Vendor Code — Finance, admin, director only; nothing renders for anyone else */}
+            {canManageVendorCode(currentUser) && (
+              <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                <span className="text-[11px] text-gray-500">Vendor Code:</span>
+                {vendor.vendorCode ? (
+                  <span className="text-xs font-mono font-semibold text-gray-800 px-1.5 py-0.5 rounded bg-gray-100 border border-gray-200">
+                    {vendor.vendorCode}
+                  </span>
+                ) : (
+                  <span className={`text-[11px] font-medium ${vendor.kycStatus === 'approved' ? 'text-amber-700' : 'text-gray-400'}`}>
+                    Not Assigned
+                  </span>
+                )}
+                {onVendorCode && (vendor.vendorCode || vendor.kycStatus === 'approved') && (
+                  <button type="button" onClick={() => onVendorCode(vendor)}
+                    className="text-[11px] font-semibold text-amber-700 hover:text-amber-800 underline underline-offset-2">
+                    {vendor.vendorCode ? 'Change' : 'Add Vendor Code'}
+                  </button>
+                )}
+                {vendor.vendorCode && vendor.vendorCodeAssignedByName && (
+                  <span className="text-[10px] text-gray-400 w-full">
+                    Set by {vendor.vendorCodeAssignedByName}{vendor.vendorCodeAssignedAt ? ` · ${fmtDate(vendor.vendorCodeAssignedAt)}` : ''}
+                    {(vendor.vendorCodeHistory || []).filter((h) => h.action === 'changed').length > 0 && (
+                      <> · changed from {vendor.vendorCodeHistory.filter((h) => h.action === 'changed').map((h) => `"${h.previousCode}"`).join(', ')}</>
+                    )}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-600 flex-shrink-0" aria-label="Close">
             <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -237,7 +269,17 @@ const KycReviewPanel = ({
                   they cover the whole state.
                 </p>
                 <ul className="space-y-1.5">
-                  {serviceLocations.map((loc) => (
+                  {serviceLocations.map((loc) => (isAllIndia(loc.state) ? (
+                    // Covers the whole country: no states or cities to list
+                    <li key={loc._id || loc.state} className="border border-emerald-300 bg-emerald-50 rounded-lg p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-emerald-800">{loc.state}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
+                          Nationwide — every state and city
+                        </span>
+                      </div>
+                    </li>
+                  ) : (
                     <li key={loc._id || loc.state} className="border border-gray-200 rounded-lg p-2.5">
                       <div className="flex items-center justify-between gap-2 mb-1">
                         <span className="text-xs font-semibold text-gray-800">{loc.state}</span>
@@ -263,7 +305,7 @@ const KycReviewPanel = ({
                         </ul>
                       )}
                     </li>
-                  ))}
+                  )))}
                 </ul>
               </div>
             ) : (

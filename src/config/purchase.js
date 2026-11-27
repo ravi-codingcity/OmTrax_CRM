@@ -46,15 +46,8 @@ export const creatorName = (entry) =>
 export const creatorBranch = (entry) =>
   entry?.createdByBranch || entry?.createdBy?.branch || '';
 
-// Stock status helper for colour-coding
-export const stockStatus = (available) => {
-  if (available <= 0) return { label: 'Out of Stock', text: 'text-red-600', badge: 'bg-red-100 text-red-700' };
-  if (available <= 5) return { label: 'Low Stock', text: 'text-amber-600', badge: 'bg-amber-100 text-amber-700' };
-  return { label: 'In Stock', text: 'text-green-600', badge: 'bg-green-100 text-green-700' };
-};
-
 // Roles that belong to the Purchase department
-export const PURCHASE_ROLES = ['purchase_manager', 'branch_manager', 'warehouse_manager'];
+export const PURCHASE_ROLES = ['purchase_manager'];
 
 export const isPurchaseManager = (user) => user?.role === 'purchase_manager';
 export const isPurchaseStaff = (user) => PURCHASE_ROLES.includes(user?.role);
@@ -65,7 +58,6 @@ export const canManagePurchase = (user) => isPurchaseStaff(user) || isCrmAdmin(u
 // Write access to a specific record (mirrors the backend rule):
 //  - CRM Admin can modify anything
 //  - other Purchase staff may only modify records they personally created.
-// Everyone in the department can still VIEW all records across all locations.
 export const canModifyEntry = (user, entry) => {
   if (isCrmAdmin(user)) return true;
   if (!isPurchaseStaff(user)) return false;
@@ -73,6 +65,15 @@ export const canModifyEntry = (user, entry) => {
   const me = user?._id || user?.id;
   return !!owner && !!me && String(owner) === String(me);
 };
+
+// Once the Warehouse has acted on a purchase, its material, quantity, unit and
+// location are fixed (mirrors warehouseHasActed in the backend).
+export const warehouseHasActed = (entry) =>
+  (entry?.quantityReceived || 0) > 0 ||
+  ['received', 'partially_received', 'not_received'].includes(entry?.receiptStatus);
+
+// Deleting is refused once stock has been received against the purchase
+export const canDeleteEntry = (entry) => !warehouseHasActed(entry) || entry?.receiptStatus === 'not_received';
 
 export const roleTitle = (role) =>
   ({
@@ -83,34 +84,21 @@ export const roleTitle = (role) =>
     warehouse_manager: 'Warehouse Manager',
   }[role] || role);
 
-// ---- Location-based receipt workflow ----
+// ---- Warehouse receipt status (read-only in Purchase) ----
 
-export const LOCATION_ROLES = ['warehouse_manager', 'branch_manager'];
-export const isLocationManager = (user) => LOCATION_ROLES.includes(user?.role);
-
-// A location manager owns the storage location whose name matches their branch.
-export const ownsLocation = (user, entry) => {
-  if (!user || !entry) return false;
-  return (user.branch || '').trim().toLowerCase() === (entry.storageLocation || '').trim().toLowerCase();
-};
+export const RECEIPT_STATUSES = ['pending', 'partially_received', 'received', 'not_received'];
 
 export const receiptStatusMeta = (status) =>
   ({
     received: { label: 'Received', badge: 'bg-green-100 text-green-700', dot: 'bg-green-500' },
+    partially_received: { label: 'Partly Received', badge: 'bg-sky-100 text-sky-700', dot: 'bg-sky-500' },
     not_received: { label: 'Not Received', badge: 'bg-red-100 text-red-700', dot: 'bg-red-500' },
     pending: { label: 'Awaiting Receipt', badge: 'bg-amber-100 text-amber-700', dot: 'bg-amber-500' },
   }[status] || { label: 'Awaiting Receipt', badge: 'bg-amber-100 text-amber-700', dot: 'bg-amber-500' });
 
-// Can this user mark a *pending* material received / not received?
-export const canReceive = (user, entry) => {
-  if (!user || !entry || entry.receiptStatus !== 'pending') return false;
-  if (isCrmAdmin(user)) return true;
-  return isLocationManager(user) && ownsLocation(user, entry);
-};
-
-// Can this user record dispatches / returns? Only after the material is received.
-export const canManageStock = (user, entry) => {
-  if (!user || !entry || entry.receiptStatus !== 'received') return false;
-  if (isCrmAdmin(user)) return true;
-  return isLocationManager(user) && ownsLocation(user, entry);
+// How much of a purchase the Warehouse has confirmed, e.g. "60 / 100"
+export const receivedLabel = (entry) => {
+  const got = entry?.quantityReceived;
+  if (got === undefined || got === null) return entry?.receiptStatus === 'received' ? `${entry.quantityPurchased ?? 0}` : '0';
+  return `${Number(got).toLocaleString('en-IN')}`;
 };

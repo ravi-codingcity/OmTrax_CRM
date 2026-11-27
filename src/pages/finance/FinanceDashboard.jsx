@@ -8,6 +8,7 @@ import CollapsibleSection from '../../components/Common/CollapsibleSection';
 import KycReviewPanel from '../../components/Vendor/KycReviewPanel';
 import {
   kycStatusMeta, kycSourceLabel, financeRoleLabel, fmtDate,
+  FINANCE_KYC_GROUPS, financeGroupCount,
 } from '../../config/finance';
 
 const FinanceDashboard = () => {
@@ -29,15 +30,28 @@ const FinanceDashboard = () => {
   useEffect(() => { loadData(); }, [loadData]);
 
   const s = stats || {};
+  // Counted by the backend across BOTH workflows (Finance reviews Purchase and
+  // Operations KYC). Every record sits in exactly one card — the categories are
+  // the same ones the Finance vendor list filters by — so the cards add up to
+  // the total, and clicking one opens exactly those records.
+  const b = s.buckets || {};
 
   const kpis = [
-    { label: 'Total Vendors', value: s.total || 0, tone: 'text-gray-800' },
-    { label: 'Pending KYC', value: (s.not_sent || 0) + (s.sent || 0), tone: 'text-gray-500' },
-    { label: 'Submitted', value: s.submitted || 0, tone: 'text-amber-600' },
-    { label: 'Under Review', value: s.under_review || 0, tone: 'text-indigo-600' },
-    { label: 'Approved', value: s.approved || 0, tone: 'text-green-600' },
-    { label: 'Rejected', value: s.rejected || 0, tone: 'text-red-600' },
+    {
+      key: 'all', label: 'Total Vendors', value: s.total || 0, tone: 'text-gray-800', wide: true,
+      hint: s.byType ? `Purchase ${s.byType.purchase || 0} · Operations ${s.byType.operations || 0}` : '',
+    },
+    ...FINANCE_KYC_GROUPS
+      .filter((g) => !g.onlyIfAny || financeGroupCount(s, g) > 0)
+      .map((g) => ({
+        key: g.key, label: g.label, value: financeGroupCount(s, g), tone: g.tone,
+        hint: g.key === 'pending' && s.pendingExpired ? `${g.hint} · ${s.pendingExpired} expired` : g.hint,
+      })),
+    // Only if the backend ever reports a status none of the cards covers
+    ...(b.other ? [{ key: null, label: 'Other', value: b.other, tone: 'text-gray-500' }] : []),
   ];
+  // A card opens the Finance vendor list, filtered to its records
+  const openCard = (key) => navigate(key === 'all' ? '/finance/vendors' : `/finance/vendors?kyc=${key}`);
 
   // Everything Finance still has to act on, newest submission first
   const queue = useMemo(
@@ -99,14 +113,32 @@ const FinanceDashboard = () => {
             <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-2.5 rounded-lg text-sm">{message}</div>
           )}
 
-          {/* KPI cards */}
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3">
-            {kpis.map((k) => (
-              <div key={k.label} className="bg-white rounded-xl shadow-sm p-3 text-center border border-gray-100">
-                <p className={`text-lg sm:text-2xl font-bold ${k.tone}`}>{k.value}</p>
-                <p className="text-[10px] sm:text-xs text-gray-500 mt-0.5 leading-tight">{k.label}</p>
-              </div>
-            ))}
+          {/* KPI cards — each one opens the vendor list filtered to its records.
+              Total takes a full row until all the cards fit on one line. */}
+          <div className={`grid grid-cols-3 gap-2 sm:gap-3 ${kpis.length > 7 ? 'lg:grid-cols-8' : 'lg:grid-cols-7'}`}>
+            {kpis.map((k) => {
+              const body = (
+                <>
+                  <p className={`text-lg sm:text-2xl font-bold ${k.tone}`}>{k.value}</p>
+                  <p className="text-[10px] sm:text-xs text-gray-500 mt-0.5 leading-tight">{k.label}</p>
+                  {k.hint && <p className="text-[9px] sm:text-[10px] text-gray-400 mt-0.5 leading-tight">{k.hint}</p>}
+                </>
+              );
+              const box = `bg-white rounded-xl shadow-sm p-3 text-center border border-gray-100 ${k.wide ? 'col-span-3 lg:col-span-1' : ''}`;
+              return k.key ? (
+                <button
+                  key={k.label}
+                  type="button"
+                  onClick={() => openCard(k.key)}
+                  title={k.key === 'all' ? 'Show all vendors' : `Show the ${k.value} ${k.label} vendor${k.value === 1 ? '' : 's'}`}
+                  className={`${box} transition-all hover:border-amber-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 active:scale-[0.98]`}
+                >
+                  {body}
+                </button>
+              ) : (
+                <div key={k.label} className={box}>{body}</div>
+              );
+            })}
           </div>
 
           {/* Awaiting review queue — the primary Finance workflow */}

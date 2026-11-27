@@ -19,9 +19,16 @@ export const DEPARTMENTS = [
   {
     key: 'purchase',
     label: 'Purchase',
-    description: 'Procurement, dispatch, returns & inventory',
+    description: 'Purchase entries, vendors, rate comparisons & orders',
     color: 'emerald',
     icon: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4',
+  },
+  {
+    key: 'warehouse',
+    label: 'Warehouse',
+    description: 'Incoming stock, inventory, dispatch & returns',
+    color: 'indigo',
+    icon: 'M3 21V9l9-6 9 6v12M3 21h18M7 21v-8h10v8M7 17h10',
   },
   {
     key: 'director',
@@ -61,10 +68,14 @@ export const ROLES_BY_DEPARTMENT = {
     { value: 'recruiter', label: 'Recruiter' },
     { value: 'team_leader', label: 'HR Team Leader' },
   ],
+  // Purchase records purchases only. Its location roles moved to Warehouse.
   purchase: [
     { value: 'purchase_manager', label: 'Purchase Manager' },
-    { value: 'branch_manager', label: 'Branch Manager' },
+  ],
+  // Each Warehouse role works the storage location in the user's Branch field
+  warehouse: [
     { value: 'warehouse_manager', label: 'Warehouse Manager' },
+    { value: 'branch_manager', label: 'Branch Manager' },
   ],
   finance: [
     { value: 'finance_manager', label: 'Finance Manager' },
@@ -107,7 +118,7 @@ export const KYC_TYPES = [
 
 const OPERATIONS_ROLES = ['operations_manager', 'operations_executive'];
 const FINANCE_ROLES = ['finance_manager', 'accounts_executive'];
-const PURCHASE_ROLES = ['purchase_manager', 'branch_manager', 'warehouse_manager'];
+const PURCHASE_ROLES = ['purchase_manager'];
 
 export const isOperationsUser = (user) => OPERATIONS_ROLES.includes(user?.role);
 export const isFinanceUser = (user) => FINANCE_ROLES.includes(user?.role);

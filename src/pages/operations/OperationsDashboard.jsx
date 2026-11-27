@@ -6,6 +6,7 @@ import MainLayout from '../../components/Layout/MainLayout';
 import PullToRefresh from '../../components/Common/PullToRefresh';
 import KycReviewPanel from '../../components/Vendor/KycReviewPanel';
 import { kycStatusMeta, fmtDate } from '../../config/finance';
+import { isAllIndia } from '../../config/kyc';
 
 /**
  * Operations Department dashboard.
@@ -15,8 +16,9 @@ import { kycStatusMeta, fmtDate } from '../../config/finance';
  * needs to filter by department itself.
  */
 
-const Kpi = ({ label, value, tone = 'text-gray-800', hint }) => (
-  <div className="bg-white border border-gray-200 rounded-lg px-3 py-2.5">
+const Kpi = ({ label, value, tone = 'text-gray-800', hint, wide = false }) => (
+  // `wide` takes a full row until the tiles fit on one line
+  <div className={`bg-white border border-gray-200 rounded-lg px-3 py-2.5 ${wide ? 'col-span-2 sm:col-span-3 lg:col-span-1' : ''}`}>
     <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400">{label}</p>
     <p className={`text-xl font-bold mt-0.5 tabular-nums ${tone}`}>{value}</p>
     {hint && <p className="text-[10px] text-gray-400 mt-0.5">{hint}</p>}
@@ -67,11 +69,17 @@ const OperationsDashboard = () => {
 
   const s = stats || {};
 
+  // Pending + Awaiting + Sent Back + Approved + Rejected = KYC Requests: every
+  // link raised is in exactly one of them (counted by the backend)
   const kpis = [
-    { label: 'Total Vendors', value: s.total || 0 },
+    { label: 'Total Vendors', value: s.total || 0, wide: true },
     { label: 'KYC Requests', value: s.kycRequests || 0, hint: 'links raised' },
     { label: 'Pending KYC', value: s.pendingKyc || 0, tone: 'text-gray-500', hint: 'sent, not returned' },
-    { label: 'Awaiting Review', value: s.awaitingReview || 0, tone: 'text-amber-600', hint: 'with Finance' },
+    {
+      label: 'Awaiting Review', value: s.awaitingReview || 0, tone: 'text-amber-600',
+      hint: s.resubmittedAfterCorrection ? `with Finance · ${s.resubmittedAfterCorrection} corrected` : 'with Finance',
+    },
+    { label: 'Sent Back', value: s.awaitingCorrection || 0, tone: 'text-orange-600', hint: 'for correction' },
     { label: 'Approved', value: s.approved || 0, tone: 'text-green-600' },
     { label: 'Rejected', value: s.rejected || 0, tone: 'text-red-600' },
   ];
@@ -114,7 +122,7 @@ const OperationsDashboard = () => {
           </div>
 
           {/* KPIs */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
             {kpis.map((k) => <Kpi key={k.label} {...k} />)}
           </div>
 
@@ -155,7 +163,9 @@ const OperationsDashboard = () => {
                       label={x.state}
                       value={x.vendors}
                       max={maxLocation}
-                      sub={x.cityCount ? `${x.cityCount} ${x.cityCount === 1 ? 'city' : 'cities'}` : 'statewide'}
+                      sub={isAllIndia(x.state)
+                        ? 'nationwide'
+                        : x.cityCount ? `${x.cityCount} ${x.cityCount === 1 ? 'city' : 'cities'}` : 'statewide'}
                     />
                   ))}
                 </ul>

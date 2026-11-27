@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { stockStatus, formatQuantity, canModifyEntry, isCrmAdmin, createdByLabel, receiptStatusMeta, canReceive, canManageStock } from '../../config/purchase';
+import { formatQuantity, canModifyEntry, isCrmAdmin, createdByLabel, receiptStatusMeta, canDeleteEntry } from '../../config/purchase';
 
 const fmtDate = (d) => {
   if (!d) return '—';
@@ -12,6 +12,7 @@ const fmtDateTime = (d) => {
   return isNaN(x.getTime()) ? '—' : x.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const num = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 
 // Compact key/value row
 const Row = ({ label, value, mono = false }) => (
@@ -31,58 +32,52 @@ const Stat = ({ label, value, color, bg }) => (
   </div>
 );
 
-/**
- * Compact "Record" drawer for a purchase entry. Tabs keep it short — the summary
- * stats stay pinned while Details / Dispatch / Returns swap in below, so the
- * whole record is readable with minimal scrolling.
- */
 const ACTION_META = {
   purchased: { label: 'Purchased', color: 'text-gray-700', dot: 'bg-gray-400' },
-  received: { label: 'Received', color: 'text-green-700', dot: 'bg-green-500' },
+  received: { label: 'Received by Warehouse', color: 'text-green-700', dot: 'bg-green-500' },
+  partially_received: { label: 'Part received by Warehouse', color: 'text-sky-700', dot: 'bg-sky-500' },
+  receipt_closed: { label: 'Delivery closed short', color: 'text-sky-700', dot: 'bg-sky-500' },
   not_received: { label: 'Not Received', color: 'text-red-700', dot: 'bg-red-500' },
   dispatch: { label: 'Dispatched', color: 'text-blue-700', dot: 'bg-blue-500' },
   return: { label: 'Returned', color: 'text-amber-700', dot: 'bg-amber-500' },
   updated: { label: 'Updated', color: 'text-gray-600', dot: 'bg-gray-300' },
 };
 
-const PurchaseDetailPanel = ({ entry, currentUser, onClose, onReceive, onDispatch, onReturn, onEdit, onDelete }) => {
+/**
+ * Purchase "Record" drawer. Purchase sees the purchase and — read-only — what
+ * the Warehouse confirmed receiving. Stock itself is managed in the Warehouse.
+ */
+const PurchaseDetailPanel = ({ entry, currentUser, onClose, onEdit, onDelete }) => {
   const [tab, setTab] = useState('details');
 
-  const st = stockStatus(entry.availableStock);
   const rs = receiptStatusMeta(entry.receiptStatus);
   const admin = isCrmAdmin(currentUser);
+  const canEdit = canModifyEntry(currentUser, entry);
+  const canDelete = admin && canDeleteEntry(entry);
 
-  // What this user may do, given the material's lifecycle stage
-  const showReceive = !!onReceive && canReceive(currentUser, entry);
-  const canStock = canManageStock(currentUser, entry); // dispatch / return
-  const canEdit = canModifyEntry(currentUser, entry);   // procurement edit
-
-  const dispatches = [...(entry.dispatches || [])].sort((a, b) => new Date(b.dispatchDate) - new Date(a.dispatchDate));
-  const returns = [...(entry.returns || [])].sort((a, b) => new Date(b.returnDate) - new Date(a.returnDate));
+  const receipts = [...(entry.receipts || [])].sort((a, b) => new Date(a.recordedAt) - new Date(b.recordedAt));
   const activity = [...(entry.activity || [])].sort((a, b) => new Date(a.at) - new Date(b.at));
-  const jobNumbers = [...new Set(dispatches.map((d) => d.jobNumber).filter(Boolean))];
-  const showActions = showReceive || (canStock && (onDispatch || onReturn)) || (canEdit && onEdit) || (admin && onDelete);
+  const received = entry.quantityReceived ?? (entry.receiptStatus === 'received' ? entry.quantityPurchased : 0);
+  const open = ['pending', 'partially_received'].includes(entry.receiptStatus);
+  const expected = open ? Math.max(0, (entry.quantityPurchased || 0) - (received || 0)) : 0;
+  const taxable = (Number(entry.quantityPurchased) || 0) * (Number(entry.unitPrice) || 0);
+  const showActions = (canEdit && onEdit) || (canDelete && onDelete);
 
   const TABS = [
     { key: 'details', label: 'Details' },
-    { key: 'dispatch', label: `Dispatch (${dispatches.length})` },
-    { key: 'returns', label: `Returns (${returns.length})` },
+    { key: 'receipts', label: `Receipts (${receipts.length})` },
     { key: 'activity', label: 'History' },
   ];
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={onClose}>
-      <div
-        className="bg-white w-full sm:max-w-sm h-full shadow-2xl flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="bg-white w-full sm:max-w-sm h-full shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="px-4 py-3 border-b border-gray-200 flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
               <h2 className="text-sm font-semibold text-gray-800 truncate">{entry.itemName}</h2>
               <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0 ${rs.badge}`}>{rs.label}</span>
-              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0 ${st.badge}`}>{st.label}</span>
             </div>
             <p className="text-[11px] text-gray-500 truncate mt-0.5">
               {entry.storageLocation || 'No location'} · {entry.supplier || 'No supplier'}
@@ -95,12 +90,11 @@ const PurchaseDetailPanel = ({ entry, currentUser, onClose, onReceive, onDispatc
           </button>
         </div>
 
-        {/* Pinned summary stats */}
-        <div className="grid grid-cols-4 gap-1.5 px-4 py-2.5 bg-gray-50 border-b border-gray-200">
-          <Stat label="Purchased" value={entry.quantityPurchased ?? 0} color="text-gray-800" bg="bg-white" />
-          <Stat label="Dispatched" value={entry.totalDispatched ?? 0} color="text-blue-600" bg="bg-blue-50" />
-          <Stat label="Returned" value={entry.totalReturned ?? 0} color="text-amber-600" bg="bg-amber-50" />
-          <Stat label="Available" value={entry.availableStock ?? 0} color="text-green-600" bg="bg-green-50" />
+        {/* Pinned summary */}
+        <div className="grid grid-cols-3 gap-1.5 px-4 py-2.5 bg-gray-50 border-b border-gray-200">
+          <Stat label="Purchased" value={num(entry.quantityPurchased)} color="text-gray-800" bg="bg-white" />
+          <Stat label="Received" value={num(received)} color="text-green-700" bg="bg-green-50" />
+          <Stat label={open ? 'Still expected' : 'Short'} value={open ? num(expected) : num(entry.shortQuantity)} color="text-amber-700" bg="bg-amber-50" />
         </div>
 
         {/* Tabs */}
@@ -110,9 +104,7 @@ const PurchaseDetailPanel = ({ entry, currentUser, onClose, onReceive, onDispatc
               key={t.key}
               onClick={() => setTab(t.key)}
               className={`flex-1 px-2 py-2 text-xs font-medium border-b-2 -mb-px transition-colors ${
-                tab === t.key
-                  ? 'border-emerald-500 text-emerald-700'
-                  : 'border-transparent text-gray-500 hover:text-gray-700'
+                tab === t.key ? 'border-emerald-500 text-emerald-700' : 'border-transparent text-gray-500 hover:text-gray-700'
               }`}
             >
               {t.label}
@@ -120,7 +112,6 @@ const PurchaseDetailPanel = ({ entry, currentUser, onClose, onReceive, onDispatc
           ))}
         </div>
 
-        {/* Tab content */}
         <div className="flex-1 overflow-y-auto px-4 py-3">
           {tab === 'details' && (
             <div className="space-y-3">
@@ -128,23 +119,26 @@ const PurchaseDetailPanel = ({ entry, currentUser, onClose, onReceive, onDispatc
                 <Row label="Purchase Date" value={fmtDate(entry.purchaseDate)} />
                 <Row label="Quantity" value={formatQuantity(entry.quantityPurchased, entry.unit)} />
                 <Row label="Unit Price" value={inr(entry.unitPrice)} />
+                {entry.gstRate != null && <Row label="Taxable Value" value={inr(taxable)} />}
+                {entry.gstRate != null && <Row label={`GST (${entry.gstRate}%)`} value={inr(entry.gstAmount)} />}
                 <Row label="Total Amount" value={inr(entry.totalAmount)} />
                 <Row label="Invoice / Bill No." value={entry.invoiceNumber} mono />
                 <Row label="Supplier / Vendor" value={entry.supplier} />
-                <Row label="Storage Location" value={entry.storageLocation} />
-                <Row label="Job Number(s)" value={jobNumbers.length ? jobNumbers.join(', ') : 'Not dispatched yet'} mono={!!jobNumbers.length} />
+                <Row label="Receive At" value={entry.storageLocation} />
               </div>
 
-              {/* Receipt status */}
-              <div className={`rounded-lg p-2.5 border ${entry.receiptStatus === 'received' ? 'bg-green-50 border-green-100' : entry.receiptStatus === 'not_received' ? 'bg-red-50 border-red-100' : 'bg-amber-50 border-amber-100'}`}>
+              {/* Warehouse receipt status (read-only) */}
+              <div className={`rounded-lg p-2.5 border ${entry.receiptStatus === 'received' ? 'bg-green-50 border-green-100' : entry.receiptStatus === 'not_received' ? 'bg-red-50 border-red-100' : entry.receiptStatus === 'partially_received' ? 'bg-sky-50 border-sky-100' : 'bg-amber-50 border-amber-100'}`}>
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] uppercase tracking-wide text-gray-400">Receipt Status</span>
+                  <span className="text-[10px] uppercase tracking-wide text-gray-400">Warehouse Receipt</span>
                   <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${rs.badge}`}>{rs.label}</span>
                 </div>
-                {entry.receiptStatus !== 'pending' && (
+                {entry.receiptStatus === 'pending' ? (
+                  <p className="text-[11px] text-gray-600 mt-1">Waiting for the Warehouse at {entry.storageLocation || 'the location'} to confirm delivery.</p>
+                ) : (
                   <div className="mt-1.5 grid grid-cols-2 gap-2">
                     <div>
-                      <p className="text-[10px] text-gray-400">{entry.receiptStatus === 'received' ? 'Received By' : 'Actioned By'}</p>
+                      <p className="text-[10px] text-gray-400">{entry.receiptStatus === 'not_received' ? 'Marked By' : 'Last Confirmed By'}</p>
                       <p className="text-[11px] text-gray-700">{entry.receivedByName || entry.receivedBy?.name || '—'}</p>
                     </div>
                     <div>
@@ -152,6 +146,9 @@ const PurchaseDetailPanel = ({ entry, currentUser, onClose, onReceive, onDispatc
                       <p className="text-[11px] text-gray-700">{fmtDateTime(entry.receivedAt)}</p>
                     </div>
                     {entry.receiptNote && <div className="col-span-2"><p className="text-[10px] text-gray-400">Note</p><p className="text-[11px] text-gray-700">{entry.receiptNote}</p></div>}
+                    {entry.shortQuantity > 0 && (
+                      <div className="col-span-2"><p className="text-[10px] text-gray-400">Shortfall</p><p className="text-[11px] text-gray-700">{formatQuantity(entry.shortQuantity, entry.unit)}{entry.discrepancyNote ? ` — ${entry.discrepancyNote}` : ''}</p></div>
+                    )}
                   </div>
                 )}
               </div>
@@ -188,42 +185,21 @@ const PurchaseDetailPanel = ({ entry, currentUser, onClose, onReceive, onDispatc
             </div>
           )}
 
-          {tab === 'dispatch' && (
-            dispatches.length ? (
+          {tab === 'receipts' && (
+            receipts.length ? (
               <div className="space-y-2">
-                {dispatches.map((d, i) => (
-                  <div key={i} className="border border-gray-100 rounded-lg p-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 text-[10px] font-mono">Job #{d.jobNumber || '—'}</span>
-                      <span className="text-sm font-bold text-blue-600 whitespace-nowrap">−{d.quantity}</span>
-                    </div>
-                    {d.location && <p className="text-[11px] text-gray-600 mt-1">📍 {d.location}</p>}
-                    <div className="mt-1.5 flex items-center justify-between text-[10px] text-gray-400">
-                      <span>{fmtDate(d.dispatchDate)}</span>
-                      {d.createdByName && <span>by {d.createdByName}</span>}
-                    </div>
-                    {d.remark && <p className="text-[11px] text-gray-600 mt-1 line-clamp-2">{d.remark}</p>}
-                  </div>
-                ))}
-              </div>
-            ) : <p className="text-xs text-gray-400 text-center py-6">No dispatches recorded</p>
-          )}
-
-          {tab === 'returns' && (
-            returns.length ? (
-              <div className="space-y-2">
-                {returns.map((r, i) => (
-                  <div key={i} className="border border-gray-100 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                {receipts.map((r) => (
+                  <div key={r._id} className="border border-gray-100 rounded-lg p-2.5 flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-xs text-gray-700">{fmtDate(r.returnDate)}</p>
-                      {r.location && <p className="text-[11px] text-gray-600">📍 {r.location}</p>}
-                      {r.createdByName && <p className="text-[10px] text-gray-400">by {r.createdByName}</p>}
+                      <p className="text-xs text-gray-700">{fmtDate(r.receivedDate)}</p>
+                      <p className="text-[10px] text-gray-400">by {r.byName || '—'}</p>
+                      {r.note && <p className="text-[11px] text-gray-600 mt-0.5">{r.note}</p>}
                     </div>
-                    <span className="text-sm font-bold text-amber-600 whitespace-nowrap">+{r.quantity}</span>
+                    <span className="text-sm font-bold text-green-700 whitespace-nowrap">+{num(r.quantity)}</span>
                   </div>
                 ))}
               </div>
-            ) : <p className="text-xs text-gray-400 text-center py-6">No returns recorded</p>
+            ) : <p className="text-xs text-gray-400 text-center py-6">The Warehouse has not received anything yet</p>
           )}
 
           {tab === 'activity' && (
@@ -236,7 +212,7 @@ const PurchaseDetailPanel = ({ entry, currentUser, onClose, onReceive, onDispatc
                       <span className={`absolute -left-[5px] mt-1 h-2.5 w-2.5 rounded-full ${m.dot} ring-2 ring-white`}></span>
                       <div className="flex items-center justify-between gap-2">
                         <p className={`text-xs font-semibold ${m.color}`}>{m.label}
-                          {a.quantity != null && <span className="font-normal text-gray-500"> · {a.quantity}{a.jobNumber ? ` · Job #${a.jobNumber}` : ''}</span>}
+                          {a.quantity != null && a.action !== 'updated' && <span className="font-normal text-gray-500"> · {num(a.quantity)}{a.jobNumber ? ` · Job #${a.jobNumber}` : ''}</span>}
                         </p>
                         <span className="text-[10px] text-gray-400 whitespace-nowrap">{fmtDateTime(a.at)}</span>
                       </div>
@@ -250,51 +226,21 @@ const PurchaseDetailPanel = ({ entry, currentUser, onClose, onReceive, onDispatc
           )}
         </div>
 
-        {/* Footer: lifecycle actions */}
-        {showActions ? (
-          <div className="px-4 py-3 border-t border-gray-200 bg-white space-y-2">
-            {showReceive && (
-              <button onClick={() => onReceive(entry)} className="w-full px-3 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 flex items-center justify-center gap-1.5">
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
-                Confirm Receipt (Received / Not Received)
+        {showActions && (
+          <div className="px-4 py-3 border-t border-gray-200 bg-white grid grid-cols-2 gap-2">
+            {canEdit && onEdit && (
+              <button onClick={() => onEdit(entry)} className="px-3 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 rounded-lg hover:bg-emerald-100 flex items-center justify-center gap-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
+                Edit
               </button>
             )}
-            <div className="grid grid-cols-2 gap-2">
-              {canStock && onDispatch && (
-                <button onClick={() => onDispatch(entry)} className="px-3 py-2 text-xs font-medium text-blue-700 bg-blue-50 rounded-lg hover:bg-blue-100 flex items-center justify-center gap-1.5">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18" /></svg>
-                  Dispatch
-                </button>
-              )}
-              {canStock && onReturn && (
-                <button onClick={() => onReturn(entry)} className="px-3 py-2 text-xs font-medium text-amber-700 bg-amber-50 rounded-lg hover:bg-amber-100 flex items-center justify-center gap-1.5">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" /></svg>
-                  Return
-                </button>
-              )}
-              {canEdit && onEdit && (
-                <button onClick={() => onEdit(entry)} className="px-3 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 rounded-lg hover:bg-emerald-100 flex items-center justify-center gap-1.5">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
-                  Edit
-                </button>
-              )}
-              {admin && onDelete && (
-                <button onClick={() => onDelete(entry)} className="px-3 py-2 text-xs font-medium text-red-700 bg-red-50 rounded-lg hover:bg-red-100 flex items-center justify-center gap-1.5">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-                  Delete
-                </button>
-              )}
-            </div>
+            {canDelete && onDelete && (
+              <button onClick={() => onDelete(entry)} className="px-3 py-2 text-xs font-medium text-red-700 bg-red-50 rounded-lg hover:bg-red-100 flex items-center justify-center gap-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                Delete
+              </button>
+            )}
           </div>
-        ) : (
-          entry.receiptStatus === 'pending' && (
-            <div className="px-4 py-2.5 border-t border-gray-200 bg-amber-50 text-amber-800 text-[11px] flex items-center gap-2">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <span>Awaiting receipt confirmation by the location manager</span>
-            </div>
-          )
         )}
       </div>
     </div>

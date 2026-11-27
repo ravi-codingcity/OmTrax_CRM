@@ -315,8 +315,9 @@ const Header = () => {
     // Purchase location-tracking notifications
     if (notification.type?.startsWith('purchase_')) {
       const meta = {
-        purchase_receipt_request: { label: '📦 Awaiting Receipt', color: 'text-amber-600' },
+        purchase_receipt_request: { label: '📦 Incoming — Awaiting Receipt', color: 'text-amber-600' },
         purchase_received: { label: '✅ Material Received', color: 'text-green-600' },
+        purchase_partially_received: { label: '📦 Material Partly Received', color: 'text-sky-600' },
         purchase_not_received: { label: '❌ Material Not Received', color: 'text-red-600' },
         purchase_dispatch: { label: '🚚 Material Dispatched', color: 'text-blue-600' },
         purchase_return: { label: '↩️ Material Returned', color: 'text-amber-600' },
@@ -405,6 +406,16 @@ const Header = () => {
   ];
 
   // Finance navigation — vendor KYC review is the core workflow
+  // Warehouse Department navigation
+  const warehouseLinks = [
+    { to: '/warehouse/dashboard', label: 'Dashboard', icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6' },
+    { to: '/warehouse/incoming', label: 'Incoming', icon: 'M19 14l-7 7m0 0l-7-7m7 7V3' },
+    { to: '/warehouse/stock', label: 'Stock', icon: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4' },
+    { to: '/warehouse/dispatches', label: 'Dispatches', icon: 'M5 10l7-7m0 0l7 7m-7-7v18' },
+    { to: '/warehouse/returns', label: 'Returns', icon: 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6' },
+    { to: '/warehouse/movements', label: 'History', icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z' },
+  ];
+
   const financeLinks = [
     { to: '/finance/dashboard', label: 'Dashboard', icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6' },
     { to: '/finance/vendors', label: 'Vendors', icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' },
@@ -435,12 +446,16 @@ const Header = () => {
   if (user?.role === 'business_sub') links = businessOnlyLinks;
   else if (activeDepartment === 'hr') links = hrLinks;
   else if (activeDepartment === 'purchase') links = purchaseLinks;
+  else if (activeDepartment === 'warehouse') links = warehouseLinks;
   else if (activeDepartment === 'finance') links = financeLinks;
   else if (activeDepartment === 'director') links = directorLinks;
   else if (activeDepartment === 'operations') links = operationsLinks;
   else links = isAdmin() ? adminLinks : salesLinks;
   // Secondary/occasional items are kept off the compact mobile bottom bar
-  const mobileHiddenLabels = ['Analytics', 'Assign Leads', 'HR Leads', 'Users', 'Rate Comparison'];
+  // The Warehouse has six sections; its two history views stay off the
+  // bottom bar so the bar still fits a phone.
+  const mobileHiddenLabels = ['Analytics', 'Assign Leads', 'HR Leads', 'Users', 'Rate Comparison',
+    ...(activeDepartment === 'warehouse' ? ['Returns', 'History'] : [])];
 
   return (
     <>

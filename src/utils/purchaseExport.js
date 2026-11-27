@@ -48,7 +48,9 @@ function fmtDate(d) {
   if (isNaN(x.getTime())) return '';
   return `${String(x.getDate()).padStart(2, '0')}-${String(x.getMonth() + 1).padStart(2, '0')}-${x.getFullYear()}`;
 }
-const stockLabel = (a) => (a <= 0 ? 'Out of Stock' : a <= 5 ? 'Low Stock' : 'In Stock');
+const RECEIPT_LABEL = {
+  pending: 'Awaiting Receipt', partially_received: 'Partly Received', received: 'Received', not_received: 'Not Received',
+};
 
 // Column definitions (order matters). `total: true` columns are summed.
 const COLUMNS = [
@@ -61,21 +63,18 @@ const COLUMNS = [
   { header: 'Quantity Purchased', width: 16, num: true, total: true },
   { header: 'Unit', width: 10 },
   { header: 'Unit Price', width: 12, num: true, money: true },
+  { header: 'GST %', width: 8, num: true },
+  { header: 'GST Amount', width: 13, num: true, money: true, total: true },
   { header: 'Total Amount', width: 15, num: true, money: true, total: true },
-  { header: 'Dispatch Quantity', width: 15, num: true, total: true },
-  { header: 'Dispatch Date', width: 20 },
-  { header: 'Job Number(s)', width: 22 },
-  { header: 'Returned Quantity', width: 15, num: true, total: true },
-  { header: 'Return Date', width: 20 },
-  { header: 'Available Stock', width: 14, num: true, total: true },
-  { header: 'Purchase Status', width: 14 },
+  { header: 'Received by Warehouse', width: 16, num: true, total: true },
+  { header: 'Warehouse Status', width: 16 },
+  { header: 'Last Received', width: 14 },
   { header: 'Created By', width: 16 },
   { header: 'Remarks', width: 32 },
 ];
 
 const rowFor = (e) => {
-  const dispatches = e.dispatches || [];
-  const returns = e.returns || [];
+  const received = e.quantityReceived ?? (e.receiptStatus === 'received' ? e.quantityPurchased : 0);
   return [
     e._id || '',
     fmtDate(e.purchaseDate || e.createdAt),
@@ -86,14 +85,12 @@ const rowFor = (e) => {
     e.quantityPurchased || 0,
     e.unit || '',
     e.unitPrice || 0,
+    e.gstRate ?? '',
+    e.gstAmount || 0,
     e.totalAmount || 0,
-    e.totalDispatched || 0,
-    dispatches.map((d) => fmtDate(d.dispatchDate)).filter(Boolean).join(', '),
-    [...new Set(dispatches.map((d) => d.jobNumber).filter(Boolean))].join(', '),
-    e.totalReturned || 0,
-    returns.map((r) => fmtDate(r.returnDate)).filter(Boolean).join(', '),
-    e.availableStock || 0,
-    stockLabel(e.availableStock || 0),
+    received || 0,
+    RECEIPT_LABEL[e.receiptStatus] || RECEIPT_LABEL.pending,
+    e.receiptStatus === 'pending' ? '' : fmtDate(e.receivedAt),
     e.createdByUsername || e.createdBy?.username || e.createdByName || '',
     e.remarks || '',
   ];
@@ -117,7 +114,7 @@ export async function exportPurchaseExcel({ entries, periodLabel }) {
   // Row 1 — Title
   ws.mergeCells(1, 1, 1, colCount);
   const title = ws.getCell(1, 1);
-  title.value = 'OmTrax — Purchase & Inventory Report';
+  title.value = 'OmTrax — Purchase Report';
   title.font = { size: 16, bold: true, color: { argb: 'FF065F46' } };
   title.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(1).height = 28;

@@ -3,7 +3,7 @@ import { usePurchase } from '../../context/PurchaseContext';
 import MainLayout from '../../components/Layout/MainLayout';
 import PullToRefresh from '../../components/Common/PullToRefresh';
 import CollapsibleSection from '../../components/Common/CollapsibleSection';
-import { stockStatus } from '../../config/purchase';
+import { receiptStatusMeta, RECEIPT_STATUSES } from '../../config/purchase';
 
 const inr = (n) => {
   n = Number(n || 0);
@@ -48,16 +48,14 @@ const PRESETS = [
 ];
 
 const PurchaseAnalytics = () => {
-  const { entries, loading, fetchEntries, fetchInventory } = usePurchase();
-  const [inventory, setInventory] = useState([]);
+  const { entries, loading, fetchEntries } = usePurchase();
   const [preset, setPreset] = useState('all');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
 
   const loadData = useCallback(async () => {
-    const [, inv] = await Promise.all([fetchEntries(), fetchInventory()]);
-    setInventory(inv);
-  }, [fetchEntries, fetchInventory]);
+    await fetchEntries();
+  }, [fetchEntries]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -93,12 +91,13 @@ const PurchaseAnalytics = () => {
     // Activity totals from filtered set
     const byProduct = {};
     const bySupplier = {};
-    let purchaseAmount = 0, stockPurchased = 0, stockDispatched = 0, stockReturned = 0;
+    const receipt = Object.fromEntries(RECEIPT_STATUSES.map((s) => [s, 0]));
+    let purchaseAmount = 0, qtyPurchased = 0, gstAmount = 0;
     filtered.forEach((e) => {
       purchaseAmount += e.totalAmount || 0;
-      stockPurchased += e.quantityPurchased || 0;
-      stockDispatched += e.totalDispatched || 0;
-      stockReturned += e.totalReturned || 0;
+      qtyPurchased += e.quantityPurchased || 0;
+      gstAmount += e.gstAmount || 0;
+      receipt[RECEIPT_STATUSES.includes(e.receiptStatus) ? e.receiptStatus : 'pending'] += 1;
       const p = e.itemName || 'Unknown';
       if (!byProduct[p]) byProduct[p] = { name: p, amount: 0, qty: 0 };
       byProduct[p].amount += e.totalAmount || 0;
@@ -111,16 +110,12 @@ const PurchaseAnalytics = () => {
       }
     });
 
-    // Current inventory snapshot (all entries)
-    const availableStock = entries.reduce((s, e) => s + (e.availableStock || 0), 0);
-    const inventoryValue = entries.reduce((s, e) => s + (e.availableStock || 0) * (e.unitPrice || 0), 0);
-
     return {
       purchaseAmount,
       totalEntries: filtered.length,
       totalProducts: Object.keys(byProduct).length,
       totalSuppliers: Object.keys(bySupplier).length,
-      stockPurchased, stockDispatched, stockReturned, availableStock, inventoryValue,
+      qtyPurchased, gstAmount, receipt,
       months,
       maxMonth: Math.max(1, ...months.map((m) => m.amount)),
       topProducts: Object.values(byProduct).sort((a, b) => b.amount - a.amount).slice(0, 6),
@@ -129,18 +124,13 @@ const PurchaseAnalytics = () => {
     };
   }, [entries, filtered]);
 
-  const lowStock = useMemo(() => inventory.filter((i) => i.availableStock <= 5), [inventory]);
-
   const kpis = [
     { label: 'Purchase Amount', value: inr(data.purchaseAmount), color: 'text-emerald-600' },
     { label: 'Entries', value: data.totalEntries, color: 'text-gray-800' },
     { label: 'Products', value: data.totalProducts, color: 'text-blue-600' },
     { label: 'Suppliers', value: data.totalSuppliers, color: 'text-indigo-600' },
-    { label: 'Inventory Value', value: inr(data.inventoryValue), color: 'text-emerald-600' },
-    { label: 'Stock Purchased', value: data.stockPurchased, color: 'text-gray-800' },
-    { label: 'Dispatched', value: data.stockDispatched, color: 'text-blue-600' },
-    { label: 'Returned', value: data.stockReturned, color: 'text-amber-600' },
-    { label: 'Available Stock', value: data.availableStock, color: 'text-green-600' },
+    { label: 'Qty Purchased', value: data.qtyPurchased.toLocaleString('en-IN'), color: 'text-gray-800' },
+    { label: 'GST Paid', value: inr(data.gstAmount), color: 'text-gray-700' },
   ];
 
   return (
@@ -156,7 +146,7 @@ const PurchaseAnalytics = () => {
             </div>
             <div>
               <h1 className="text-xl sm:text-2xl font-bold text-gray-800">Purchase Analytics</h1>
-              <p className="text-gray-500 text-xs sm:text-sm">Procurement insights & inventory reports</p>
+              <p className="text-gray-500 text-xs sm:text-sm">Procurement spend & supplier insights</p>
             </div>
           </div>
 
@@ -238,20 +228,21 @@ const PurchaseAnalytics = () => {
 
           {/* Low stock + Recent activity */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-            <CollapsibleSection title="Low / Out of Stock Items" badge={lowStock.length} defaultOpen>
-              {lowStock.length ? (
-                <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                  {lowStock.map((i) => {
-                    const st = stockStatus(i.availableStock);
-                    return (
-                      <div key={i.itemName} className="flex items-center justify-between py-1.5 border-b border-gray-50 last:border-0">
-                        <span className="text-sm text-gray-700 truncate flex-1">{i.itemName}</span>
-                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${st.badge}`}>{i.availableStock} · {st.label}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : <p className="text-sm text-gray-500 text-center py-4">All items well stocked</p>}
+            <CollapsibleSection title="Warehouse Receipt Status" badge={data.totalEntries} defaultOpen>
+              <div className="space-y-1.5">
+                {RECEIPT_STATUSES.map((st) => {
+                  const meta = receiptStatusMeta(st);
+                  const n = data.receipt[st] || 0;
+                  return (
+                    <div key={st} className="flex items-center gap-3 py-1.5 border-b border-gray-50 last:border-0">
+                      <span className={`h-2.5 w-2.5 rounded-full ${meta.dot}`}></span>
+                      <span className="text-sm text-gray-700 flex-1">{meta.label}</span>
+                      <span className="text-sm font-semibold text-gray-800 tabular-nums">{n}</span>
+                    </div>
+                  );
+                })}
+                <p className="text-[11px] text-gray-400 pt-1">Purchases in this period by what the Warehouse has confirmed. Stock levels are kept by the Warehouse Department.</p>
+              </div>
             </CollapsibleSection>
 
             <CollapsibleSection title="Recent Purchase Activity" defaultOpen>

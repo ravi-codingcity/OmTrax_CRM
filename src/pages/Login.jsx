@@ -23,6 +23,8 @@ const Login = () => {
         navigate('/hr/dashboard', { replace: true });
       } else if (user.department === 'purchase') {
         navigate('/purchase/dashboard', { replace: true });
+      } else if (user.department === 'warehouse') {
+        navigate('/warehouse/dashboard', { replace: true });
       } else if (user.department === 'finance') {
         navigate('/finance/dashboard', { replace: true });
       } else if (user.department === 'director') {
@@ -50,6 +52,8 @@ const Login = () => {
           navigate('/hr/dashboard', { replace: true });
         } else if (result.user.department === 'purchase') {
           navigate('/purchase/dashboard', { replace: true });
+        } else if (result.user.department === 'warehouse') {
+          navigate('/warehouse/dashboard', { replace: true });
         } else if (result.user.department === 'finance') {
           navigate('/finance/dashboard', { replace: true });
         } else if (result.user.department === 'director') {

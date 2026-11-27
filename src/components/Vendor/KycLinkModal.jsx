@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { kycStatusMeta, kycDepartmentLabel, fmtDateTime } from '../../config/finance';
+import { KYC_LINK_VALID_DAYS } from '../../config/kyc';
 
 /**
  * Generate and share a vendor's public KYC form link.
@@ -56,7 +57,7 @@ const KycLinkModal = ({ vendor, onClose, onGenerate, onMarkSent }) => {
     const body = encodeURIComponent(
       `Dear ${vendor.contactPerson || vendor.vendorName},\n\n` +
       `Please complete your vendor KYC using the secure link below:\n\n${link}\n\n` +
-      `The link is unique to you and will expire in 30 days.\n\nRegards,\nOmTrax`
+      `The link is unique to you and will expire in ${KYC_LINK_VALID_DAYS} days.\n\nRegards,\nOmTrax`
     );
     window.open(`mailto:${vendor.email || ''}?subject=${subject}&body=${body}`, '_blank');
     share('email');
@@ -144,7 +145,7 @@ const KycLinkModal = ({ vendor, onClose, onGenerate, onMarkSent }) => {
                 </button>
               </div>
               <p className="text-[11px] text-gray-500 mt-1.5">
-                Unique to this vendor, expires in 30 days, and locks once submitted. The vendor does not need a CRM login.
+                Unique to this vendor, expires in {KYC_LINK_VALID_DAYS} days, and locks once submitted. The vendor does not need a CRM login.
               </p>
 
               <div className="grid grid-cols-2 gap-2 mt-3">

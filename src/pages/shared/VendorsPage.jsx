@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useVendors } from '../../context/VendorContext';
 import MainLayout from '../../components/Layout/MainLayout';
@@ -8,8 +9,11 @@ import VendorModal from '../../components/Vendor/VendorModal';
 import KycReviewPanel from '../../components/Vendor/KycReviewPanel';
 import KycRequestModal from '../../components/Vendor/KycRequestModal';
 import CorrectionLinkModal from '../../components/Vendor/CorrectionLinkModal';
+import VendorCodeModal from '../../components/Vendor/VendorCodeModal';
 import {
   KYC_STATUSES, kycStatusMeta, canEditVendors, canReviewKyc, isCrmAdmin,
+  canManageVendorCode, vendorCodeKey,
+  FINANCE_KYC_GROUPS, financeGroupByKey, isLinkExpired,
 } from '../../config/finance';
 import { kycTypesForUser, canGenerateCorrectionLink } from '../../config/departments';
 
@@ -24,6 +28,7 @@ const VendorsPage = ({ department = 'purchase' }) => {
     addVendor, createKycRequest, updateVendor, deleteVendor,
     markKycLinkSent, startKycReview, decideKyc, getSavedKycLink,
     requestKycCorrection, getCorrectionOptions, generateCorrectionLink,
+    checkVendorCode, assignVendorCode, changeVendorCode,
   } = useVendors();
 
   // Two distinct permissions: editing the record, and requesting a KYC.
@@ -34,10 +39,29 @@ const VendorsPage = ({ department = 'purchase' }) => {
   const mayRequestKyc = kycTypesForUser(user).length > 0;
   const mayReview = canReviewKyc(user);
   const isFinanceView = department === 'finance';
+  // Vendor Codes are for Finance, admin and director only — the column and its
+  // actions exist only for them (the API sends codes to nobody else)
+  const mayVendorCode = canManageVendorCode(user);
 
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
+  // The status filter. In the Finance view it is one of Finance's categories
+  // (the same ones as the Finance Dashboard cards) and lives in the URL
+  // (?kyc=pending), so a dashboard card opens the list already filtered and the
+  // filter survives a refresh. Elsewhere it is a single KYC status, as before.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [rawStatusFilter, setRawStatusFilter] = useState('');
+  const kycParam = searchParams.get('kyc') || '';
+  const statusFilter = isFinanceView ? (financeGroupByKey(kycParam) ? kycParam : '') : rawStatusFilter;
+  const statusGroup = isFinanceView ? financeGroupByKey(statusFilter) : null;
+  const setStatusFilter = useCallback((value) => {
+    if (!isFinanceView) { setRawStatusFilter(value); return; }
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set('kyc', value); else next.delete('kyc');
+      return next;
+    }, { replace: true });
+  }, [isFinanceView, setSearchParams]);
   const [page, setPage] = useState(1);
   const perPage = 20;
 
@@ -46,6 +70,7 @@ const VendorsPage = ({ department = 'purchase' }) => {
   const [correctionTarget, setCorrectionTarget] = useState(null);
   const [reviewTarget, setReviewTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [codeTarget, setCodeTarget] = useState(null);
   const [message, setMessage] = useState('');
 
   const loadData = useCallback(async () => { await fetchVendors(); }, [fetchVendors]);
@@ -56,13 +81,33 @@ const VendorsPage = ({ department = 'purchase' }) => {
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     return vendors.filter((v) => {
-      if (statusFilter && v.kycStatus !== statusFilter) return false;
+      if (statusGroup && !statusGroup.statuses.includes(v.kycStatus)) return false;
+      if (statusFilter && !statusGroup && v.kycStatus !== statusFilter) return false;
       if (sourceFilter && (v.kycType || 'purchase') !== sourceFilter) return false;
       if (!term) return true;
-      return [v.vendorName, v.companyName, v.contactPerson, v.email, v.phone, v.gstNumber, v.panNumber]
+      return [v.vendorName, v.companyName, v.contactPerson, v.email, v.phone, v.gstNumber, v.panNumber,
+        ...(mayVendorCode ? [v.vendorCode] : [])]
         .some((f) => (f || '').toLowerCase().includes(term));
     });
-  }, [vendors, search, statusFilter, sourceFilter]);
+  }, [vendors, search, statusFilter, statusGroup, sourceFilter, mayVendorCode]);
+
+  // Codes already in the list, so a duplicate is flagged before asking the server
+  const knownCodes = useMemo(() => (mayVendorCode
+    ? vendors.filter((v) => v.vendorCode).map((v) => ({ key: vendorCodeKey(v.vendorCode), vendorId: v._id, vendorName: v.vendorName }))
+    : []), [vendors, mayVendorCode]);
+
+  const saveVendorCode = (id, code, reason) => (reason !== undefined
+    ? changeVendorCode(id, code, reason)
+    : assignVendorCode(id, code));
+
+  const vendorCodeSaved = (res) => {
+    flash(res.message);
+    // Keep an open KYC panel in step with the new code
+    setReviewTarget((rt) => (rt && rt._id === res.data._id
+      ? { ...rt, vendorCode: res.data.vendorCode, vendorCodeAssignedAt: res.data.vendorCodeAssignedAt, vendorCodeAssignedByName: res.data.vendorCodeAssignedByName }
+      : rt));
+    setCodeTarget(null);
+  };
 
   const totalPages = Math.ceil(filtered.length / perPage);
   const start = (page - 1) * perPage;
@@ -76,6 +121,9 @@ const VendorsPage = ({ department = 'purchase' }) => {
     // Sent back by Finance and still waiting on this department
     c.toCorrect = vendors.filter((v) => v.kycStatus === 'correction_required'
       && canGenerateCorrectionLink(user, v.kycType || 'purchase')).length;
+    // Finance's categories, counted over the whole register like the chips
+    FINANCE_KYC_GROUPS.forEach((g) => { c[`group:${g.key}`] = vendors.filter((v) => g.statuses.includes(v.kycStatus)).length; });
+    c.expiredLinks = vendors.filter(isLinkExpired).length;
     return c;
   }, [vendors, user]);
 
@@ -130,10 +178,12 @@ const VendorsPage = ({ department = 'purchase' }) => {
     flash(res.success ? 'Vendor deleted.' : (res.message || 'Failed to delete vendor.'));
   };
 
-  const chip = (label, value, active, onClick, tone = 'gray') => (
+  const chip = (label, value, active, onClick, tone = 'gray', title) => (
     <button
       key={label}
       onClick={onClick}
+      title={title}
+      aria-pressed={active}
       className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all border ${
         active ? 'bg-amber-600 text-white border-amber-600' : `bg-white text-${tone}-700 border-gray-200 hover:bg-gray-50`
       }`}
@@ -141,6 +191,8 @@ const VendorsPage = ({ department = 'purchase' }) => {
       {label} <span className="opacity-70">{value}</span>
     </button>
   );
+  // In the Finance view the banner shows both stages Finance acts on
+  const reviewFilter = isFinanceView ? 'review' : 'submitted';
 
   return (
     <MainLayout>
@@ -205,10 +257,10 @@ const VendorsPage = ({ department = 'purchase' }) => {
                 {isFinanceView ? 'awaiting your review.' : 'pending Finance approval.'}
               </p>
               <button
-                onClick={() => setStatusFilter(statusFilter === 'submitted' ? '' : 'submitted')}
+                onClick={() => setStatusFilter(statusFilter === reviewFilter ? '' : reviewFilter)}
                 className="ml-auto text-xs font-medium text-amber-800 underline underline-offset-2 flex-shrink-0"
               >
-                {statusFilter === 'submitted' ? 'Show all' : 'Show them'}
+                {statusFilter === reviewFilter ? 'Show all' : 'Show them'}
               </button>
             </div>
           )}
@@ -230,13 +282,26 @@ const VendorsPage = ({ department = 'purchase' }) => {
             </div>
           )}
 
-          {/* Status filter chips */}
+          {/* Status filter chips. Finance sees its dashboard's categories, so a
+              card and its list always agree; other departments keep the
+              individual KYC statuses. */}
+          {isFinanceView ? (
+          <div className="flex flex-wrap gap-1.5">
+            {chip('All', counts.total, !statusFilter, () => setStatusFilter(''), 'gray', 'Every vendor in the register')}
+            {FINANCE_KYC_GROUPS
+              .filter((g) => !g.onlyIfAny || counts[`group:${g.key}`] > 0 || statusFilter === g.key)
+              .map((g) => chip(g.label, counts[`group:${g.key}`], statusFilter === g.key,
+                () => setStatusFilter(statusFilter === g.key ? '' : g.key), 'gray',
+                g.key === 'pending' && counts.expiredLinks ? `${g.hint} · ${counts.expiredLinks} expired` : g.hint))}
+          </div>
+          ) : (
           <div className="flex flex-wrap gap-1.5">
             {chip('All', counts.total, !statusFilter, () => setStatusFilter(''))}
             {KYC_STATUSES.map((s) =>
               chip(kycStatusMeta(s).label, counts[s], statusFilter === s, () => setStatusFilter(statusFilter === s ? '' : s))
             )}
           </div>
+          )}
 
           {/* Search + source filter */}
           <div className="bg-white rounded-xl shadow-sm p-3 border border-gray-100">
@@ -249,7 +314,7 @@ const VendorsPage = ({ department = 'purchase' }) => {
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search vendor, company, contact, GST, PAN..."
+                  placeholder={mayVendorCode ? 'Search vendor, Vendor Code, company, contact, GST, PAN...' : 'Search vendor, company, contact, GST, PAN...'}
                   className="w-full pl-8 pr-3 py-1.5 text-sm border border-gray-200 rounded-lg focus:ring-1 focus:ring-amber-500 focus:border-amber-500"
                 />
               </div>
@@ -271,6 +336,22 @@ const VendorsPage = ({ department = 'purchase' }) => {
                 </button>
               )}
             </div>
+            {/* Which category is applied, in words, with a way out */}
+            {statusGroup && (
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 text-xs text-amber-900"
+                role="status">
+                <span>
+                  Filtered: <strong>{statusGroup.label}</strong>
+                  <span className="text-amber-800"> — {statusGroup.hint}</span>
+                  {statusGroup.key === 'pending' && counts.expiredLinks > 0 && (
+                    <span className="text-amber-800"> · {counts.expiredLinks} link{counts.expiredLinks === 1 ? '' : 's'} expired</span>
+                  )}
+                </span>
+                <button onClick={() => setStatusFilter('')} className="ml-auto font-medium underline underline-offset-2">
+                  Clear filter
+                </button>
+              </div>
+            )}
             <p className="text-xs text-gray-500 mt-2">
               Showing {filtered.length ? start + 1 : 0}–{Math.min(start + perPage, filtered.length)} of {filtered.length} vendors
             </p>
@@ -287,6 +368,8 @@ const VendorsPage = ({ department = 'purchase' }) => {
             onCopyLink={mayRequestKyc ? copyKycLink : null}
             onCorrection={setCorrectionTarget}
             canCorrect={(v) => canGenerateCorrectionLink(user, v.kycType || 'purchase')}
+            showVendorCode={mayVendorCode}
+            onVendorCode={mayVendorCode ? setCodeTarget : null}
             emptyMessage={search || statusFilter ? 'No vendors match these filters' : 'No vendors yet'}
           />
 
@@ -347,6 +430,18 @@ const VendorsPage = ({ department = 'purchase' }) => {
             return res;
           }}
           onDecide={handleDecide}
+          onVendorCode={mayVendorCode ? setCodeTarget : null}
+        />
+      )}
+
+      {mayVendorCode && codeTarget && (
+        <VendorCodeModal
+          vendor={codeTarget}
+          knownCodes={knownCodes}
+          onCheck={checkVendorCode}
+          onSave={saveVendorCode}
+          onClose={() => setCodeTarget(null)}
+          onSaved={vendorCodeSaved}
         />
       )}
 

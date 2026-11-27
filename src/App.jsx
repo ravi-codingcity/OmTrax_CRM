@@ -32,6 +32,12 @@ import PurchaseEntries from './pages/Purchase/PurchaseEntries';
 import PurchaseAnalytics from './pages/Purchase/PurchaseAnalytics';
 import PurchaseOrders from './pages/Purchase/PurchaseOrders';
 import RateComparisons from './pages/Purchase/RateComparisons';
+import WarehouseDashboard from './pages/warehouse/WarehouseDashboard';
+import WarehouseIncoming from './pages/warehouse/WarehouseIncoming';
+import WarehouseStock from './pages/warehouse/WarehouseStock';
+import WarehouseDispatches from './pages/warehouse/WarehouseDispatches';
+import WarehouseReturns from './pages/warehouse/WarehouseReturns';
+import WarehouseMovements from './pages/warehouse/WarehouseMovements';
 import VendorsPage from './pages/shared/VendorsPage';
 import FinanceDashboard from './pages/finance/FinanceDashboard';
 import OperationsDashboard from './pages/operations/OperationsDashboard';
@@ -238,6 +244,24 @@ function App() {
                   </ProtectedRoute>
                 }
               />
+
+              {/* Warehouse Department — all stock: incoming deliveries, stock by
+                  location, dispatches, returns and the movement history.
+                  Warehouse department users + Admin / Director. */}
+              {[
+                ['dashboard', <WarehouseDashboard />],
+                ['incoming', <WarehouseIncoming />],
+                ['stock', <WarehouseStock />],
+                ['dispatches', <WarehouseDispatches />],
+                ['returns', <WarehouseReturns />],
+                ['movements', <WarehouseMovements />],
+              ].map(([path, page]) => (
+                <Route
+                  key={path}
+                  path={`/warehouse/${path}`}
+                  element={<ProtectedRoute requiredDepartment="warehouse">{page}</ProtectedRoute>}
+                />
+              ))}
 
               {/* Finance Routes — Finance department users + CRM Admin */}
               <Route

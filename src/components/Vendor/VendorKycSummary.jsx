@@ -14,13 +14,17 @@ import {
  */
 const VendorKycSummary = () => {
   const navigate = useNavigate();
-  const { vendors, fetchVendors } = useVendors();
+  const { vendors, fetchVendors, fetchStats } = useVendors();
   const [loaded, setLoaded] = useState(false);
+  // Counts come from the backend, which counts every record in the database
+  // (scoped to this department) — not the rows of the list fetched below
+  const [stats, setStats] = useState(null);
 
   const load = useCallback(async () => {
-    await fetchVendors();
+    const [, s] = await Promise.all([fetchVendors(), fetchStats()]);
+    setStats(s);
     setLoaded(true);
-  }, [fetchVendors]);
+  }, [fetchVendors, fetchStats]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -31,14 +35,26 @@ const VendorKycSummary = () => {
       recent: [...vendors]
         .sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt))
         .slice(0, 6),
-      counts: {
-        total: vendors.length,
-        approved: vendors.filter((v) => v.kycStatus === 'approved').length,
-        rejected: vendors.filter((v) => v.kycStatus === 'rejected').length,
-        awaiting: p.length,
-      },
+      counts: stats?.buckets
+        ? {
+            total: stats.total || 0,
+            pending: stats.buckets.awaitingVendor,
+            awaiting: stats.buckets.withFinance,
+            sentBack: stats.buckets.sentBackForCorrection,
+            approved: stats.buckets.approved,
+            rejected: stats.buckets.rejected,
+          }
+        // The stats request failed: fall back to the loaded list
+        : {
+            total: vendors.length,
+            pending: vendors.filter((v) => ['not_sent', 'sent'].includes(v.kycStatus)).length,
+            awaiting: p.length,
+            sentBack: vendors.filter((v) => ['correction_required', 'correction_sent'].includes(v.kycStatus)).length,
+            approved: vendors.filter((v) => v.kycStatus === 'approved').length,
+            rejected: vendors.filter((v) => v.kycStatus === 'rejected').length,
+          },
     };
-  }, [vendors]);
+  }, [vendors, stats]);
 
   if (!loaded && !vendors.length) return null;
 
@@ -54,7 +70,7 @@ const VendorKycSummary = () => {
             </p>
             <p className="text-xs text-amber-800 truncate">
               {pending.slice(0, 3).map((v) => v.vendorName).join(', ')}
-              {pending.length > 3 ? ` +${pending.length - 3} more` : ''}
+              {counts.awaiting > 3 ? ` +${counts.awaiting - 3} more` : ''}
             </p>
           </div>
           <button
@@ -67,10 +83,12 @@ const VendorKycSummary = () => {
       )}
 
       <CollapsibleSection title="Vendors & KYC" badge={counts.total}>
-        <div className="grid grid-cols-4 gap-2 mb-3">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-3">
           {[
             { label: 'Total', value: counts.total, tone: 'text-gray-800' },
+            { label: 'Pending KYC', value: counts.pending, tone: 'text-gray-500' },
             { label: 'Awaiting', value: counts.awaiting, tone: 'text-amber-600' },
+            { label: 'Sent Back', value: counts.sentBack, tone: 'text-orange-600' },
             { label: 'Approved', value: counts.approved, tone: 'text-green-600' },
             { label: 'Rejected', value: counts.rejected, tone: 'text-red-600' },
           ].map((k) => (

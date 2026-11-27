@@ -5,10 +5,8 @@ import MainLayout from '../../components/Layout/MainLayout';
 import PullToRefresh from '../../components/Common/PullToRefresh';
 import PurchaseTable from '../../components/Purchase/PurchaseTable';
 import PurchaseModal from '../../components/Purchase/PurchaseModal';
-import PurchaseActionModal from '../../components/Purchase/PurchaseActionModal';
 import PurchaseDetailPanel from '../../components/Purchase/PurchaseDetailPanel';
-import ReceiveModal from '../../components/Purchase/ReceiveModal';
-import { STORAGE_LOCATIONS, canManagePurchase, stockStatus, creatorName } from '../../config/purchase';
+import { STORAGE_LOCATIONS, canManagePurchase, creatorName, RECEIPT_STATUSES, receiptStatusMeta } from '../../config/purchase';
 
 const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 const endOfDay = (d) => { const x = new Date(d); x.setHours(23, 59, 59, 999); return x; };
@@ -31,7 +29,6 @@ const DATE_PRESETS = [
   { key: 'all', label: 'All' }, { key: 'today', label: 'Today' }, { key: 'week', label: 'Week' },
   { key: 'month', label: 'Month' }, { key: 'year', label: 'Year' }, { key: 'custom', label: 'Custom' },
 ];
-const STATUSES = ['In Stock', 'Low Stock', 'Out of Stock'];
 const SORTS = [
   { key: 'newest', label: 'Newest' }, { key: 'oldest', label: 'Oldest' },
   { key: 'amount', label: 'Amount (high→low)' }, { key: 'product', label: 'Product (A→Z)' }, { key: 'supplier', label: 'Supplier (A→Z)' },
@@ -39,12 +36,12 @@ const SORTS = [
 
 const defaultFilters = {
   storageLocation: '', supplier: '', status: '', createdBy: '',
-  dateField: 'purchase', datePreset: 'all', customStart: '', customEnd: '',
+  datePreset: 'all', customStart: '', customEnd: '',
 };
 
 const PurchaseEntries = () => {
   const { user } = useAuth();
-  const { entries, items, suppliers, locations, loading, fetchEntries, fetchItems, fetchSuppliers, fetchLocations, addEntry, updateEntry, deleteEntry, receiveEntry, dispatchItem, returnItem } = usePurchase();
+  const { entries, items, suppliers, locations, loading, fetchEntries, fetchItems, fetchSuppliers, fetchLocations, addEntry, updateEntry, deleteEntry } = usePurchase();
   const manage = canManagePurchase(user);
 
   const [search, setSearch] = useState('');
@@ -55,8 +52,6 @@ const PurchaseEntries = () => {
   const perPage = 20;
 
   const [modal, setModal] = useState({ open: false, mode: 'add', entry: null });
-  const [action, setAction] = useState(null);
-  const [receiveTarget, setReceiveTarget] = useState(null);
   const [detailEntry, setDetailEntry] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [message, setMessage] = useState('');
@@ -88,7 +83,7 @@ const PurchaseEntries = () => {
   );
 
   const activeFilterCount = useMemo(
-    () => Object.entries(f).filter(([k, v]) => v && !['dateField', 'datePreset', 'customStart', 'customEnd'].includes(k)).length
+    () => Object.entries(f).filter(([k, v]) => v && !['datePreset', 'customStart', 'customEnd'].includes(k)).length
       + (f.datePreset !== 'all' ? 1 : 0),
     [f]
   );
@@ -105,14 +100,9 @@ const PurchaseEntries = () => {
       )) return false;
       if (f.storageLocation && e.storageLocation !== f.storageLocation) return false;
       if (f.supplier && e.supplier !== f.supplier) return false;
-      if (f.status && stockStatus(e.availableStock).label !== f.status) return false;
+      if (f.status && (e.receiptStatus || 'pending') !== f.status) return false;
       if (f.createdBy && creatorName(e) !== f.createdBy) return false;
-      // Date range on the selected date field
-      if (range) {
-        if (f.dateField === 'purchase' && !inRange(e.purchaseDate || e.createdAt, range)) return false;
-        if (f.dateField === 'dispatch' && !(e.dispatches || []).some((d) => inRange(d.dispatchDate, range))) return false;
-        if (f.dateField === 'return' && !(e.returns || []).some((r) => inRange(r.returnDate, range))) return false;
-      }
+      if (range && !inRange(e.purchaseDate || e.createdAt, range)) return false;
       return true;
     });
 
@@ -137,20 +127,6 @@ const PurchaseEntries = () => {
   const handleSubmit = async (payload) => {
     const res = modal.mode === 'add' ? await addEntry(payload) : await updateEntry(modal.entry._id, payload);
     if (res.success) { flash(modal.mode === 'add' ? 'Purchase entry added!' : 'Purchase entry updated!'); fetchItems(); fetchSuppliers(); fetchLocations(); }
-    return res;
-  };
-  const handleAction = async (payload) => {
-    const { type, entry } = action;
-    const res = type === 'dispatch' ? await dispatchItem(entry._id, payload) : await returnItem(entry._id, payload);
-    if (res.success) {
-      flash(type === 'dispatch' ? 'Dispatch recorded.' : 'Return recorded.');
-      if (type === 'dispatch') fetchLocations(); // a new destination may have been added
-    }
-    return res;
-  };
-  const handleReceive = async (status, note) => {
-    const res = await receiveEntry(receiveTarget._id, { status, note });
-    if (res.success) flash(`Material marked ${status === 'received' ? 'Received' : 'Not Received'}.`);
     return res;
   };
   const confirmDelete = async () => {
@@ -220,21 +196,17 @@ const PurchaseEntries = () => {
                     {supplierOptions.map((s) => <option key={s} value={s}>{s}</option>)}
                   </select>
                   <select value={f.status} onChange={(e) => setFilter('status', e.target.value)} className={selectCls}>
-                    <option value="">All status</option>
-                    {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                    <option value="">All warehouse statuses</option>
+                    {RECEIPT_STATUSES.map((s) => <option key={s} value={s}>{receiptStatusMeta(s).label}</option>)}
                   </select>
                   <select value={f.createdBy} onChange={(e) => setFilter('createdBy', e.target.value)} className={selectCls}>
                     <option value="">All creators</option>
                     {createdByOptions.map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
-                {/* Date range */}
+                {/* Purchase date range */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <select value={f.dateField} onChange={(e) => setFilter('dateField', e.target.value)} className={selectCls} title="Date field">
-                    <option value="purchase">Purchase Date</option>
-                    <option value="dispatch">Dispatch Date</option>
-                    <option value="return">Return Date</option>
-                  </select>
+                  <span className="text-xs font-medium text-gray-500">Purchase date:</span>
                   {DATE_PRESETS.map((p) => (
                     <button key={p.key} onClick={() => setFilter('datePreset', p.key)} className={`px-2.5 py-1.5 text-xs font-medium rounded-lg ${f.datePreset === p.key ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>{p.label}</button>
                   ))}
@@ -274,16 +246,11 @@ const PurchaseEntries = () => {
           {modal.open && (
             <PurchaseModal mode={modal.mode} entry={modal.entry} items={items} suppliers={suppliers} locations={locations} onClose={() => setModal({ open: false, mode: 'add', entry: null })} onSubmit={handleSubmit} />
           )}
-          {action && <PurchaseActionModal action={action.type} entry={action.entry} locations={storageLocationOptions} onClose={() => setAction(null)} onSubmit={handleAction} />}
-          {receiveTarget && <ReceiveModal entry={receiveTarget} onClose={() => setReceiveTarget(null)} onSubmit={handleReceive} />}
           {detailEntry && (
             <PurchaseDetailPanel
               entry={detailEntry}
               currentUser={user}
               onClose={() => setDetailEntry(null)}
-              onReceive={(e) => { setDetailEntry(null); setReceiveTarget(e); }}
-              onDispatch={(e) => { setDetailEntry(null); setAction({ type: 'dispatch', entry: e }); }}
-              onReturn={(e) => { setDetailEntry(null); setAction({ type: 'return', entry: e }); }}
               onEdit={(e) => { setDetailEntry(null); setModal({ open: true, mode: 'edit', entry: e }); }}
               onDelete={(e) => { setDetailEntry(null); setDeleteTarget(e); }}
             />

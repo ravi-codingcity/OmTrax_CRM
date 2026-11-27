@@ -105,11 +105,24 @@ export const purchaseAPI = {
   create: (data) => api.post('/purchase/entries', data),
   update: (id, data) => api.put(`/purchase/entries/${id}`, data),
   delete: (id) => api.delete(`/purchase/entries/${id}`),
-  receive: (id, data) => api.post(`/purchase/entries/${id}/receive`, data),
-  dispatch: (id, data) => api.post(`/purchase/entries/${id}/dispatch`, data),
-  return: (id, data) => api.post(`/purchase/entries/${id}/return`, data),
-  getInventory: () => api.get('/purchase/inventory'),
   getStats: () => api.get('/purchase/stats'),
+};
+
+// ==================== WAREHOUSE APIs ====================
+// Stock lives here: incoming purchases, receipts, stock by location,
+// dispatches, returns, adjustments and the movement history.
+export const warehouseAPI = {
+  getLocations: () => api.get('/warehouse/locations'),
+  getStats: (params = {}) => api.get('/warehouse/stats', { params }),
+  getIncoming: (params = {}) => api.get('/warehouse/incoming', { params }),
+  getIncomingEntry: (id) => api.get(`/warehouse/incoming/${id}`),
+  receive: (id, data) => api.post(`/warehouse/incoming/${id}/receive`, data),
+  notReceived: (id, data) => api.post(`/warehouse/incoming/${id}/not-received`, data),
+  getStock: (params = {}) => api.get('/warehouse/stock', { params }),
+  getMovements: (params = {}) => api.get('/warehouse/movements', { params }),
+  dispatch: (data) => api.post('/warehouse/dispatches', data),
+  returnStock: (data) => api.post('/warehouse/returns', data),
+  adjust: (data) => api.post('/warehouse/adjustments', data),
 };
 
 // ==================== RECRUITMENT (HR) APIs ====================
@@ -185,6 +198,10 @@ export const vendorAPI = {
   requestKycCorrection: (id, data) => api.post(`/vendors/${id}/kyc/correction-request`, data),
   getCorrectionOptions: (id) => api.get(`/vendors/${id}/kyc/correction`),
   generateCorrectionLink: (id, data) => api.post(`/vendors/${id}/kyc/correction-link`, data),
+  // Vendor Codes — Finance, admin and director only; the backend refuses everyone else with 403
+  checkVendorCode: (code, vendorId) => api.get('/vendors/vendor-codes/check', { params: { code, vendor: vendorId } }),
+  assignVendorCode: (id, code) => api.post(`/vendors/${id}/vendor-code`, { code }),
+  changeVendorCode: (id, code, reason) => api.put(`/vendors/${id}/vendor-code`, { code, reason }),
   // KYC documents. Cloudinary assets are authenticated, so the backend issues
   // short-lived signed view/download URLs after checking permissions.
   getDocuments: (id) => api.get(`/vendors/${id}/documents`),
@@ -226,29 +243,173 @@ export const rateComparisonAPI = {
 // interceptors above never touch them.
 const publicApi = axios.create({ baseURL: API_BASE_URL });
 
-// A submission carries up to five 1 MB documents. Without a ceiling a stalled
-// connection leaves the vendor's form spinning forever with no way to retry,
-// which is exactly the "stuck on submitting" symptom.
-const KYC_SUBMIT_TIMEOUT_MS = 120000; // 2 minutes
+// Documents are uploaded in pieces. The hosting (Apache + Passenger) does not
+// pass on any request body of 128 KiB or more — such a request never reaches
+// the API and never gets an answer — so no request may carry a whole document.
+// Must match KYC_CHUNK_BYTES on the server.
+const KYC_CHUNK_BYTES = 96 * 1024;
+const KYC_PARALLEL_PIECES = 3;
+// One piece is at most 96 KiB: a minute is generous even on a very slow
+// connection. A piece that fails is retried with a growing pause.
+const KYC_PIECE_TIMEOUT_MS = 60000;
+const KYC_PIECE_TRIES = 4;
+// The final submission carries only the form's text. The server then stores
+// the documents (it gives up on its document store after 45 s) and saves, so
+// silence beyond this means no reply is coming.
+const KYC_SERVER_REPLY_MS = 120000;
 const KYC_LOAD_TIMEOUT_MS = 20000;
+
+// Documents fully uploaded during this visit, so submitting again (after fixing
+// a field, say) does not send them again: File -> uploadId
+const uploadedFiles = new WeakMap();
+
+const randomId = (length) => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = globalThis.crypto?.getRandomValues
+    ? globalThis.crypto.getRandomValues(new Uint8Array(length))
+    : Array.from({ length }, () => Math.floor(Math.random() * 256));
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+};
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const multipart = { 'Content-Type': 'multipart/form-data' };
+// The API has no piece endpoint yet (backend not updated): send the old way
+const NO_PIECE_ROUTE = 'kyc-no-piece-route';
 
 export const kycAPI = {
   getForm: (token) => publicApi.get(`/kyc/${token}`, { timeout: KYC_LOAD_TIMEOUT_MS }),
   /**
-   * @param onProgress optional (percent:number) => void, driven by the browser's
-   *                   real upload progress so the vendor sees movement
+   * Upload the form's documents in pieces, then submit the form.
+   *
+   * @param formData the form exactly as built for a single request: text
+   *                 fields plus one File per document slot
+   * @param onProgress optional (percent:number) => void — share of the
+   *                 documents' bytes the server has confirmed
+   *
+   * When no answer comes back, the rejected error carries
+   *   kycPhase:   'upload_stalled' | 'connection_lost' (while sending documents)
+   *               | 'no_reply' (documents sent, the submission went unanswered)
+   *   kycPercent: how much of the documents had been sent
+   * and every rejected error carries kycReference, the attempt's log reference,
+   * so the form can say what actually happened.
    */
-  submit: (token, formData, onProgress) =>
-    publicApi.post(`/kyc/${token}`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: KYC_SUBMIT_TIMEOUT_MS,
-      onUploadProgress: onProgress
-        ? (e) => {
-            if (!e.total) return;
-            onProgress(Math.min(100, Math.round((e.loaded * 100) / e.total)));
+  submit: async (token, formData, onProgress) => {
+    // Tags this attempt in the server log; shown to the vendor if it fails so
+    // the attempt can be looked up (no log entry = it never reached the server)
+    const reference = randomId(8);
+    const params = { attempt: reference };
+    const fields = [];
+    const documents = [];
+    for (const [key, value] of formData.entries()) {
+      if (typeof value === 'string') fields.push([key, value]);
+      else documents.push({ field: key, file: value });
+    }
+    const total = documents.reduce((sum, d) => sum + d.file.size, 0);
+    let sent = 0;
+    const percent = () => (total ? Math.min(100, Math.round((sent * 100) / total)) : 100);
+    const report = () => { if (onProgress) onProgress(percent()); };
+    const tag = (err, phase) => {
+      err.kycPhase = phase;
+      err.kycPercent = percent();
+      err.kycReference = reference;
+      return err;
+    };
+
+    // One piece, retried when the connection drops or the server stumbles.
+    // A refusal (4xx) is final: the form shows the server's message.
+    const sendPiece = async (doc, index) => {
+      const start = index * KYC_CHUNK_BYTES;
+      const piece = doc.file.slice(start, Math.min(start + KYC_CHUNK_BYTES, doc.file.size));
+      const body = new FormData();
+      body.append('uploadId', doc.uploadId);
+      body.append('field', doc.field);
+      body.append('fileName', doc.file.name);
+      body.append('mimeType', doc.file.type || 'application/octet-stream');
+      body.append('size', String(doc.file.size));
+      body.append('chunks', String(doc.chunks));
+      body.append('index', String(index));
+      body.append('chunk', piece, 'piece');
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await publicApi.post(`/kyc/${token}/chunk`, body, { headers: multipart, params, timeout: KYC_PIECE_TIMEOUT_MS });
+          sent += piece.size;
+          report();
+          return;
+        } catch (err) {
+          const status = err.response?.status;
+          if (status === 404 && /not found/i.test(err.response?.data?.message || '')) throw Object.assign(err, { code: NO_PIECE_ROUTE });
+          const retry = !status || status >= 500;
+          if (!retry || attempt >= KYC_PIECE_TRIES) {
+            throw err.response ? tag(err) : tag(err, err.code === 'ECONNABORTED' ? 'upload_stalled' : 'connection_lost');
           }
-        : undefined,
-    }),
+          await pause(1000 * 2 ** (attempt - 1));
+        }
+      }
+    };
+
+    const send = async () => {
+      // 1. The documents, in pieces, a few at a time
+      sent = 0;
+      const queue = [];
+      documents.forEach((doc) => {
+        doc.uploadId = uploadedFiles.get(doc.file);
+        doc.chunks = Math.max(1, Math.ceil(doc.file.size / KYC_CHUNK_BYTES));
+        if (doc.uploadId) { sent += doc.file.size; return; }
+        doc.uploadId = randomId(20);
+        for (let i = 0; i < doc.chunks; i += 1) queue.push([doc, i]);
+      });
+      report();
+      let failed = false;
+      const worker = async () => {
+        while (queue.length && !failed) {
+          const [doc, index] = queue.shift();
+          try { await sendPiece(doc, index); } catch (err) { failed = true; throw err; }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(KYC_PARALLEL_PIECES, queue.length) }, worker));
+      documents.forEach((doc) => uploadedFiles.set(doc.file, doc.uploadId));
+
+      // 2. The form itself, naming the uploaded documents
+      const body = new FormData();
+      fields.forEach(([key, value]) => body.append(key, value));
+      if (documents.length) {
+        body.append('uploads', JSON.stringify(documents.map((d) => ({
+          uploadId: d.uploadId, field: d.field, fileName: d.file.name, size: d.file.size,
+        }))));
+      }
+      try {
+        return await publicApi.post(`/kyc/${token}`, body, { headers: multipart, params, timeout: KYC_SERVER_REPLY_MS });
+      } catch (err) {
+        throw err.response ? tag(err) : tag(err, 'no_reply');
+      }
+    };
+
+    try {
+      return await send();
+    } catch (err) {
+      if (err.code === NO_PIECE_ROUTE) {
+        return publicApi.post(`/kyc/${token}`, formData, { headers: multipart, params, timeout: KYC_SERVER_REPLY_MS })
+          .catch((e) => { throw e.response ? tag(e) : tag(e, 'no_reply'); });
+      }
+      // Pieces kept from an earlier attempt had expired: upload everything again, once
+      if (err.response?.data?.status === 'upload_incomplete') {
+        documents.forEach((doc) => uploadedFiles.delete(doc.file));
+        return send();
+      }
+      throw err;
+    }
+  },
+  /**
+   * After a submission whose outcome is unknown, ask whether it was recorded.
+   * @returns {Promise<'submitted'|'open'|'unknown'>}
+   */
+  checkSubmitted: async (token) => {
+    try {
+      await publicApi.get(`/kyc/${token}`, { timeout: KYC_LOAD_TIMEOUT_MS });
+      return 'open';
+    } catch (err) {
+      return err.response?.status === 409 ? 'submitted' : 'unknown';
+    }
+  },
 };
 
 // ==================== BRANCH APIs ====================

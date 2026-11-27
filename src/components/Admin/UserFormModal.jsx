@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { DEPARTMENTS, ROLES_BY_DEPARTMENT, DEFAULT_DEPARTMENT, CROSS_DEPARTMENT_ROLES } from '../../config/departments';
+import { useState, useEffect } from 'react';
+import { DEPARTMENTS, ROLES_BY_DEPARTMENT, DEFAULT_DEPARTMENT, CROSS_DEPARTMENT_ROLES, getDepartmentLabel } from '../../config/departments';
+import { warehouseAPI } from '../../services/api';
 
 const BRANCHES = ['Delhi', 'Mumbai', 'Bangalore', 'Chennai', 'Hyderabad', 'Kolkata', 'Pune', 'Gurugram', 'Ahmedabad'];
 
@@ -42,6 +43,24 @@ const UserFormModal = ({ mode = 'create', user = null, onClose, onSubmit }) => {
 
   const roleOptions = roleOptionsFor(form.department);
 
+  // A Warehouse user works one storage location, named in their Branch. Offer
+  // the storage-location master so the name always matches exactly.
+  const isWarehouse = form.department === 'warehouse';
+  const needsLocation = isWarehouse && !CROSS_DEPARTMENT_ROLES.some((r) => r.value === form.role);
+  const [storageLocations, setStorageLocations] = useState(null);
+  useEffect(() => {
+    if (!isWarehouse || storageLocations) return;
+    warehouseAPI.getLocations()
+      .then((res) => setStorageLocations((res.data.data || []).map((l) => l.name)))
+      .catch(() => setStorageLocations([]));
+  }, [isWarehouse, storageLocations]);
+
+  // An account whose role no longer belongs to its department (e.g. a Warehouse
+  // Manager still filed under Purchase) — say where the role lives now.
+  const roleHome = !roleOptions.some((r) => r.value === form.role)
+    ? Object.entries(ROLES_BY_DEPARTMENT).find(([, list]) => list.some((r) => r.value === form.role))?.[0]
+    : null;
+
   const setField = (name, value) => {
     setForm((prev) => {
       const next = { ...prev, [name]: value };
@@ -66,6 +85,8 @@ const UserFormModal = ({ mode = 'create', user = null, onClose, onSubmit }) => {
     if (!form.email.trim()) e.email = 'Email is required';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) e.email = 'Invalid email';
     if (!form.role) e.role = 'Select a role';
+    else if (roleHome) e.role = `This role belongs to the ${getDepartmentLabel(roleHome)} department`;
+    if (needsLocation && !form.branch.trim()) e.branch = 'Choose the storage location this user manages';
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -169,13 +190,36 @@ const UserFormModal = ({ mode = 'create', user = null, onClose, onSubmit }) => {
                 {roleOptions.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
               </select>
               {errors.role && <p className="text-red-500 text-[11px] mt-0.5">{errors.role}</p>}
+              {roleHome && !errors.role && (
+                <p className="text-amber-700 text-[11px] mt-0.5">
+                  This role now belongs to the {getDepartmentLabel(roleHome)} department — set Department to {getDepartmentLabel(roleHome)}.
+                </p>
+              )}
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Branch</label>
-              <input list="branch-list" value={form.branch} onChange={(e) => setField('branch', e.target.value)} className={inputCls('branch')} placeholder="Branch / location" />
-              <datalist id="branch-list">{BRANCHES.map((b) => <option key={b} value={b} />)}</datalist>
-            </div>
+            {isWarehouse ? (
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1" htmlFor="user-location">
+                  Warehouse Location {needsLocation && <span className="text-red-500">*</span>}
+                </label>
+                <select id="user-location" value={form.branch} onChange={(e) => setField('branch', e.target.value)} className={inputCls('branch')}>
+                  <option value="">{storageLocations ? 'Select a storage location' : 'Loading…'}</option>
+                  {form.branch && storageLocations && !storageLocations.some((l) => l.toLowerCase() === form.branch.trim().toLowerCase()) && (
+                    <option value={form.branch}>{form.branch} (not in the location list)</option>
+                  )}
+                  {(storageLocations || []).map((l) => <option key={l} value={l}>{l}</option>)}
+                </select>
+                {errors.branch
+                  ? <p className="text-red-500 text-[11px] mt-0.5">{errors.branch}</p>
+                  : <p className="text-[10px] text-gray-400 mt-0.5">The user receives, dispatches and returns stock for this location only.</p>}
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">Branch</label>
+                <input list="branch-list" value={form.branch} onChange={(e) => setField('branch', e.target.value)} className={inputCls('branch')} placeholder="Branch / location" />
+                <datalist id="branch-list">{BRANCHES.map((b) => <option key={b} value={b} />)}</datalist>
+              </div>
+            )}
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Phone Number</label>
               <input value={form.phoneNumber} onChange={(e) => setField('phoneNumber', e.target.value)} className={inputCls('phoneNumber')} placeholder="10-digit number" />

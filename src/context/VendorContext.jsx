@@ -14,9 +14,22 @@ export const VendorProvider = ({ children }) => {
   const fetchVendors = useCallback(async (params = {}) => {
     setLoading(true);
     try {
+      const rowsOf = (res) => {
+        const data = res.data.data || res.data;
+        return Array.isArray(data) ? data : data.entries || [];
+      };
       const res = await vendorAPI.getAll({ limit: 1000, ...params });
-      const data = res.data.data || res.data;
-      const list = Array.isArray(data) ? data : data.entries || [];
+      let list = rowsOf(res);
+      // The whole register, not just its first page: counts, filters and search
+      // on the vendor pages work on this list, so it must be complete
+      const pages = res.data.pagination?.totalPages || 1;
+      if (pages > 1 && !params.page) {
+        const rest = await Promise.all(
+          Array.from({ length: pages - 1 }, (_, i) => vendorAPI.getAll({ limit: 1000, ...params, page: i + 2 }))
+        );
+        // A record added meanwhile can shift a row onto the next page: once each
+        list = [...new Map(list.concat(...rest.map(rowsOf)).map((v) => [v._id, v])).values()];
+      }
       setVendors(list);
       return list;
     } catch (err) {
@@ -201,6 +214,41 @@ export const VendorProvider = ({ children }) => {
     }
   }, []);
 
+  // --- Vendor Codes (Finance, admin, director only) --------------------------
+  // The list row is patched in place so the new code shows at once
+  const setRowCode = (id, data) => setVendors((prev) => prev.map((v) => (v._id === id
+    ? { ...v, vendorCode: data.vendorCode, vendorCodeAssignedAt: data.vendorCodeAssignedAt, vendorCodeAssignedByName: data.vendorCodeAssignedByName }
+    : v)));
+
+  const checkVendorCode = useCallback(async (code, vendorId) => {
+    try {
+      const res = await vendorAPI.checkVendorCode(code, vendorId);
+      return { success: true, data: res.data.data };
+    } catch (err) {
+      return { success: false, message: err.response?.data?.message || 'Could not check the Vendor Code' };
+    }
+  }, []);
+
+  const assignVendorCode = useCallback(async (id, code) => {
+    try {
+      const res = await vendorAPI.assignVendorCode(id, code);
+      setRowCode(id, res.data.data);
+      return { success: true, data: res.data.data, message: res.data.message };
+    } catch (err) {
+      return { success: false, message: err.response?.data?.message || 'Failed to assign the Vendor Code', status: err.response?.data?.status };
+    }
+  }, []);
+
+  const changeVendorCode = useCallback(async (id, code, reason) => {
+    try {
+      const res = await vendorAPI.changeVendorCode(id, code, reason);
+      setRowCode(id, res.data.data);
+      return { success: true, data: res.data.data, message: res.data.message };
+    } catch (err) {
+      return { success: false, message: err.response?.data?.message || 'Failed to change the Vendor Code', status: err.response?.data?.status };
+    }
+  }, []);
+
   return (
     <VendorContext.Provider
       value={{
@@ -221,6 +269,9 @@ export const VendorProvider = ({ children }) => {
         requestKycCorrection,
         getCorrectionOptions,
         generateCorrectionLink,
+        checkVendorCode,
+        assignVendorCode,
+        changeVendorCode,
       }}
     >
       {children}

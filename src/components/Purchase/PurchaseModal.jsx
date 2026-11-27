@@ -1,11 +1,16 @@
 import { useState, useMemo } from 'react';
 import SearchableSelect from '../Common/SearchableSelect';
-import { UNITS, STORAGE_LOCATIONS } from '../../config/purchase';
+import { UNITS, STORAGE_LOCATIONS, warehouseHasActed } from '../../config/purchase';
 
 const toDateInput = (d) => (d ? new Date(d).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]);
 
+const round2 = (n) => Math.round(n * 100) / 100;
+
 const PurchaseModal = ({ mode = 'add', entry = null, items = [], suppliers = [], locations = [], onClose, onSubmit }) => {
   const isEdit = mode === 'edit';
+  // Once the Warehouse has acted, what became stock — item, quantity, unit,
+  // location — is fixed; the backend refuses changes to those fields too.
+  const locked = isEdit && warehouseHasActed(entry);
 
   const [form, setForm] = useState({
     itemName: entry?.itemName || '',
@@ -15,6 +20,7 @@ const PurchaseModal = ({ mode = 'add', entry = null, items = [], suppliers = [],
     quantityPurchased: entry?.quantityPurchased ?? '',
     unit: entry?.unit || '',
     unitPrice: entry?.unitPrice ?? '',
+    gstRate: entry?.gstRate ?? '',
     totalAmount: entry?.totalAmount ?? '',
     invoiceNumber: entry?.invoiceNumber || '',
     remarks: entry?.remarks || '',
@@ -42,12 +48,14 @@ const PurchaseModal = ({ mode = 'add', entry = null, items = [], suppliers = [],
     if (errors[name]) setErrors((p) => ({ ...p, [name]: '' }));
   };
 
-  // Auto-compute total unless the user typed one manually
-  const computedTotal = (qty, price) => {
-    const q = Number(qty) || 0;
-    const p = Number(price) || 0;
-    return q && p ? +(q * p).toFixed(2) : '';
+  // Taxable value, GST and total. The total is worked out automatically unless
+  // the user typed one.
+  const amounts = (f) => {
+    const taxable = round2((Number(f.quantityPurchased) || 0) * (Number(f.unitPrice) || 0));
+    const gst = f.gstRate === '' ? 0 : round2((taxable * Number(f.gstRate)) / 100);
+    return { taxable, gst, total: taxable ? round2(taxable + gst) : '' };
   };
+  const { taxable, gst } = amounts(form);
 
   const onItemChange = (val) => {
     const match = items.find((i) => i.name.toLowerCase() === val.trim().toLowerCase());
@@ -62,7 +70,7 @@ const PurchaseModal = ({ mode = 'add', entry = null, items = [], suppliers = [],
   const onQtyPrice = (name, value) => {
     setForm((p) => {
       const next = { ...p, [name]: value };
-      if (!p.manualTotal) next.totalAmount = computedTotal(next.quantityPurchased, next.unitPrice);
+      if (!p.manualTotal) next.totalAmount = amounts(next).total;
       return next;
     });
   };
@@ -70,7 +78,9 @@ const PurchaseModal = ({ mode = 'add', entry = null, items = [], suppliers = [],
   const validate = () => {
     const e = {};
     if (!form.itemName.trim()) e.itemName = 'Item is required';
+    if (!form.storageLocation.trim()) e.storageLocation = 'Choose where the Warehouse will receive it';
     if (form.quantityPurchased === '' || Number(form.quantityPurchased) < 0) e.quantityPurchased = 'Enter a valid quantity';
+    if (form.gstRate !== '' && !(Number(form.gstRate) >= 0 && Number(form.gstRate) <= 100)) e.gstRate = 'GST % must be 0–100';
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -81,14 +91,18 @@ const PurchaseModal = ({ mode = 'add', entry = null, items = [], suppliers = [],
     setSubmitting(true);
     setApiError('');
     const payload = {
-      itemName: form.itemName.trim(),
-      storageLocation: form.storageLocation.trim(),
+      ...(locked ? {} : {
+        itemName: form.itemName.trim(),
+        storageLocation: form.storageLocation.trim(),
+        quantityPurchased: Number(form.quantityPurchased) || 0,
+        unit: form.unit.trim(),
+      }),
       supplier: form.supplier.trim(),
       purchaseDate: form.purchaseDate || null,
-      quantityPurchased: Number(form.quantityPurchased) || 0,
-      unit: form.unit.trim(),
       unitPrice: Number(form.unitPrice) || 0,
-      totalAmount: form.totalAmount === '' ? undefined : Number(form.totalAmount),
+      gstRate: form.gstRate === '' ? (isEdit ? '' : undefined) : Number(form.gstRate),
+      // Sent only when typed; otherwise the server works it out (incl. GST)
+      totalAmount: form.manualTotal && form.totalAmount !== '' ? Number(form.totalAmount) : undefined,
       invoiceNumber: form.invoiceNumber.trim(),
       remarks: form.remarks.trim(),
     };
@@ -118,26 +132,37 @@ const PurchaseModal = ({ mode = 'add', entry = null, items = [], suppliers = [],
 
         <form onSubmit={handleSubmit} className="p-4 space-y-3">
           {apiError && <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-md text-xs">{apiError}</div>}
+          {locked && (
+            <div className="bg-sky-50 border border-sky-200 text-sky-800 px-3 py-2 rounded-md text-xs">
+              The Warehouse has already acted on this purchase, so item, quantity, unit and storage location can no longer be changed.
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className={label}>Item Name <span className="text-red-500">*</span></label>
-              <SearchableSelect
-                value={form.itemName}
-                onChange={onItemChange}
-                options={itemNames}
-                placeholder="Search or add a new item"
-                error={!!errors.itemName}
-              />
+              {locked ? (
+                <input value={form.itemName} disabled className={`${inputCls('itemName')} bg-gray-50 text-gray-500`} aria-label="Item Name" />
+              ) : (
+                <SearchableSelect
+                  value={form.itemName}
+                  onChange={onItemChange}
+                  options={itemNames}
+                  placeholder="Search or add a new item"
+                  error={!!errors.itemName}
+                />
+              )}
               {errors.itemName && <p className="text-red-500 text-[11px] mt-0.5">{errors.itemName}</p>}
-              <p className="text-[10px] text-gray-400 mt-0.5">Not listed? Just type a new name — it will be added automatically.</p>
+              {!locked && <p className="text-[10px] text-gray-400 mt-0.5">Not listed? Just type a new name — it will be added automatically.</p>}
             </div>
             <div>
-              <label className={label}>Storage Location</label>
+              <label className={label}>Storage Location <span className="text-red-500">*</span></label>
               <select
                 value={form.storageLocation}
                 onChange={(e) => setField('storageLocation', e.target.value)}
-                className={inputCls('storageLocation')}
+                className={`${inputCls('storageLocation')} disabled:bg-gray-50 disabled:text-gray-500`}
+                disabled={locked}
+                aria-label="Storage Location"
               >
                 <option value="">Select a location</option>
                 {/* Keep an existing (older, free-typed) value selectable when editing */}
@@ -146,7 +171,9 @@ const PurchaseModal = ({ mode = 'add', entry = null, items = [], suppliers = [],
                 )}
                 {locationNames.map((loc) => <option key={loc} value={loc}>{loc}</option>)}
               </select>
-              <p className="text-[10px] text-gray-400 mt-0.5">Where the material is stored. Choose from the predefined locations.</p>
+              {errors.storageLocation
+                ? <p className="text-red-500 text-[11px] mt-0.5">{errors.storageLocation}</p>
+                : <p className="text-[10px] text-gray-400 mt-0.5">The Warehouse here receives it and adds it to stock.</p>}
             </div>
 
             <div>
@@ -169,18 +196,27 @@ const PurchaseModal = ({ mode = 'add', entry = null, items = [], suppliers = [],
 
             <div>
               <label className={label}>Quantity <span className="text-red-500">*</span></label>
-              <input type="number" min="0" step="any" value={form.quantityPurchased} onChange={(e) => onQtyPrice('quantityPurchased', e.target.value)} className={inputCls('quantityPurchased')} placeholder="0" />
+              <input type="number" min="0" step="any" value={form.quantityPurchased} onChange={(e) => onQtyPrice('quantityPurchased', e.target.value)} className={`${inputCls('quantityPurchased')} disabled:bg-gray-50 disabled:text-gray-500`} placeholder="0" disabled={locked} aria-label="Quantity" />
               {errors.quantityPurchased && <p className="text-red-500 text-[11px] mt-0.5">{errors.quantityPurchased}</p>}
             </div>
             <div>
               <label className={label}>Unit</label>
-              <SearchableSelect value={form.unit} onChange={(v) => setField('unit', v)} options={UNITS} placeholder="Unit" />
+              {locked
+                ? <input value={form.unit} disabled className={`${inputCls('unit')} bg-gray-50 text-gray-500`} aria-label="Unit" />
+                : <SearchableSelect value={form.unit} onChange={(v) => setField('unit', v)} options={UNITS} placeholder="Unit" />}
             </div>
             <div>
               <label className={label}>Unit Price (₹)</label>
               <input type="number" min="0" step="any" value={form.unitPrice} onChange={(e) => onQtyPrice('unitPrice', e.target.value)} className={inputCls('unitPrice')} placeholder="0" />
             </div>
 
+            <div>
+              <label className={label}>GST %</label>
+              <input type="number" min="0" max="100" step="any" value={form.gstRate} onChange={(e) => onQtyPrice('gstRate', e.target.value)} className={inputCls('gstRate')} placeholder="e.g. 18" aria-label="GST %" />
+              {errors.gstRate
+                ? <p className="text-red-500 text-[11px] mt-0.5">{errors.gstRate}</p>
+                : form.gstRate !== '' && taxable > 0 && <p className="text-[10px] text-gray-500 mt-0.5">GST ₹{gst.toLocaleString('en-IN')} on ₹{taxable.toLocaleString('en-IN')}</p>}
+            </div>
             <div>
               <label className={label}>Total Amount (₹)</label>
               <input
@@ -191,7 +227,7 @@ const PurchaseModal = ({ mode = 'add', entry = null, items = [], suppliers = [],
                 placeholder="Auto"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div>
               <label className={label}>Purchase Remarks</label>
               <input value={form.remarks} onChange={(e) => setField('remarks', e.target.value)} className={inputCls('remarks')} placeholder="Notes..." />
             </div>

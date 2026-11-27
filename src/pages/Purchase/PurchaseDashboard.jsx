@@ -8,9 +8,8 @@ import CollapsibleSection from '../../components/Common/CollapsibleSection';
 import PurchaseTable from '../../components/Purchase/PurchaseTable';
 import PurchaseDetailPanel from '../../components/Purchase/PurchaseDetailPanel';
 import ExportModal from '../../components/Purchase/ExportModal';
-import ReceiveModal from '../../components/Purchase/ReceiveModal';
 import VendorKycSummary from '../../components/Vendor/VendorKycSummary';
-import { stockStatus, roleTitle, canReceive, formatQuantity } from '../../config/purchase';
+import { roleTitle, receiptStatusMeta } from '../../config/purchase';
 import { getExportRange, exportPurchaseExcel } from '../../utils/purchaseExport';
 
 const inr = (n) => {
@@ -21,38 +20,22 @@ const inr = (n) => {
   return `₹${n}`;
 };
 
+// Purchase Dashboard — purchases only. Stock and receiving live in the
+// Warehouse Department; here Purchase sees what the Warehouse has confirmed.
 const PurchaseDashboard = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { entries, loading, fetchEntries, fetchStats, fetchInventory, receiveEntry } = usePurchase();
+  const { entries, loading, fetchEntries, fetchStats } = usePurchase();
   const [stats, setStats] = useState(null);
-  const [inventory, setInventory] = useState([]);
   const [detailEntry, setDetailEntry] = useState(null);
   const [showExport, setShowExport] = useState(false);
-  const [receiveTarget, setReceiveTarget] = useState(null);
-  const [flashMsg, setFlashMsg] = useState('');
-  const [awaitingOpen, setAwaitingOpen] = useState(false); // collapsed by default
   const [page, setPage] = useState(1);
   const perPage = 20;
 
-  // Materials awaiting this user's receipt confirmation (location managers/admin)
-  const pendingForMe = useMemo(() => entries.filter((e) => canReceive(user, e)), [entries, user]);
-
-  const handleReceive = async (status, note) => {
-    const res = await receiveEntry(receiveTarget._id, { status, note });
-    if (res.success) {
-      setFlashMsg(`Material marked ${status === 'received' ? 'Received' : 'Not Received'}.`);
-      setTimeout(() => setFlashMsg(''), 3500);
-      loadData();
-    }
-    return res;
-  };
-
   const loadData = useCallback(async () => {
-    const [, s, inv] = await Promise.all([fetchEntries(), fetchStats(), fetchInventory()]);
+    const [, s] = await Promise.all([fetchEntries(), fetchStats()]);
     setStats(s);
-    setInventory(inv);
-  }, [fetchEntries, fetchStats, fetchInventory]);
+  }, [fetchEntries, fetchStats]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -75,13 +58,14 @@ const PurchaseDashboard = () => {
   };
 
   const s = stats || {};
+  const r = s.receipt || {};
   const kpis = [
-    { label: 'Items', value: s.totalItems || 0, color: 'text-gray-800' },
+    { label: 'Purchase Entries', value: s.totalEntries || 0, color: 'text-gray-800' },
     { label: 'Purchase Value', value: inr(s.purchaseValue), color: 'text-emerald-600' },
-    { label: 'Purchased Qty', value: s.purchasedQty || 0, color: 'text-gray-800' },
-    { label: 'Dispatched', value: s.dispatchedQty || 0, color: 'text-blue-600' },
-    { label: 'Returned', value: s.returnedQty || 0, color: 'text-amber-600' },
-    { label: 'Available Stock', value: s.availableStock || 0, color: 'text-green-600' },
+    { label: 'Items', value: s.totalItems || 0, color: 'text-gray-800' },
+    { label: 'Suppliers', value: s.totalSuppliers || 0, color: 'text-indigo-600' },
+    { label: 'Awaiting Warehouse', value: (r.awaiting || 0) + (r.partiallyReceived || 0), color: 'text-amber-600' },
+    { label: 'Received by Warehouse', value: r.received || 0, color: 'text-green-600' },
   ];
 
   // Recent purchases, newest first, paginated (20 per page)
@@ -94,6 +78,10 @@ const PurchaseDashboard = () => {
   const pageItems = sortedEntries.slice(start, start + perPage);
   useEffect(() => { setPage(1); }, [sortedEntries.length]);
 
+  const receiptRows = [
+    ['pending', r.awaiting], ['partially_received', r.partiallyReceived], ['received', r.received], ['not_received', r.notReceived],
+  ];
+
   return (
     <MainLayout>
       <PullToRefresh onRefresh={loadData} disabled={loading}>
@@ -102,7 +90,7 @@ const PurchaseDashboard = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h1 className="text-xl sm:text-2xl font-bold text-gray-800">Purchase Dashboard</h1>
-              <p className="text-gray-500 text-xs sm:text-sm mt-1">{roleTitle(user?.role)} · Procurement & inventory overview</p>
+              <p className="text-gray-500 text-xs sm:text-sm mt-1">{roleTitle(user?.role)} · Purchase entries & procurement overview</p>
             </div>
             <div className="flex gap-2 w-full sm:w-auto">
               <button
@@ -127,7 +115,7 @@ const PurchaseDashboard = () => {
           </div>
 
           {/* KPI cards */}
-          <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
+          <div className="grid grid-cols-3 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
             {kpis.map((k) => (
               <div key={k.label} className="bg-white rounded-xl shadow-sm p-3 text-center border border-gray-100">
                 <p className={`text-lg sm:text-2xl font-bold ${k.color}`}>{k.value}</p>
@@ -136,102 +124,42 @@ const PurchaseDashboard = () => {
             ))}
           </div>
 
-          {/* Low / out of stock alert */}
-          {(s.lowStock > 0 || s.outOfStock > 0) && (
-            <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2.5 rounded-xl text-sm flex items-center gap-2">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-              {s.lowStock > 0 && <span><b>{s.lowStock}</b> item(s) low on stock</span>}
-              {s.outOfStock > 0 && <span>· <b>{s.outOfStock}</b> out of stock</span>}
-            </div>
-          )}
-
-          {flashMsg && (
-            <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-2.5 rounded-xl text-sm">{flashMsg}</div>
-          )}
-
-          {/* Pending receipt inbox — location manager / admin. Collapsed by
-              default; only rendered when there are pending confirmations. */}
-          {pendingForMe.length > 0 && (
-            <div className="bg-amber-50 border-2 border-amber-300 rounded-xl overflow-hidden shadow-sm">
-              <button
-                type="button"
-                onClick={() => setAwaitingOpen((o) => !o)}
-                aria-expanded={awaitingOpen}
-                className="w-full flex items-center gap-2 px-3 sm:px-4 py-3 text-left hover:bg-amber-100/60 transition-colors"
-              >
-                <span className="relative flex h-2.5 w-2.5 flex-shrink-0">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
-                </span>
-                <h3 className="text-sm font-semibold text-amber-900 flex-1">Materials Awaiting Your Confirmation</h3>
-                <span className="text-xs font-bold text-white bg-amber-500 rounded-full px-2 py-0.5 flex-shrink-0">{pendingForMe.length}</span>
-                <svg xmlns="http://www.w3.org/2000/svg" className={`h-4 w-4 text-amber-700 flex-shrink-0 transition-transform ${awaitingOpen ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
-              {awaitingOpen && (
-                <div className="px-3 sm:px-4 pb-3 space-y-2">
-                  {pendingForMe.map((e) => (
-                    <div key={e._id} className="bg-white rounded-lg border border-amber-200 px-3 py-2.5 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-gray-800 truncate">{e.itemName}</p>
-                        <p className="text-[11px] text-gray-500 truncate">
-                          {formatQuantity(e.quantityPurchased, e.unit)} · {e.storageLocation || 'No location'} · from {e.createdByName || e.createdBy?.name || '—'}
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => setReceiveTarget(e)}
-                        className="flex-shrink-0 px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
-                      >
-                        Confirm Receipt
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Vendor KYC snapshot — pending entries are highlighted so the
               Purchase Manager can see who is waiting on Finance approval. */}
           <VendorKycSummary />
 
-          {/* Inventory summary */}
-          <CollapsibleSection title="Inventory Summary" badge={inventory.length}>
-            {inventory.length ? (
-              <div className="overflow-x-auto -mx-1">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="text-left text-[11px] font-semibold text-gray-500 uppercase border-b border-gray-200">
-                      <th className="px-2 py-2">Item</th>
-                      <th className="px-2 py-2">Storage Location</th>
-                      <th className="px-2 py-2 text-center">Purchased</th>
-                      <th className="px-2 py-2 text-center">Dispatched</th>
-                      <th className="px-2 py-2 text-center">Returned</th>
-                      <th className="px-2 py-2 text-center">Available</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {inventory.map((i) => {
-                      const st = stockStatus(i.availableStock);
-                      return (
-                        <tr key={i.itemName} className="hover:bg-gray-50">
-                          <td className="px-2 py-2 font-medium text-gray-800">{i.itemName}</td>
-                          <td className="px-2 py-2 text-gray-500">{i.storageLocations?.length ? i.storageLocations.join(', ') : '—'} {i.unit ? `(${i.unit})` : ''}</td>
-                          <td className="px-2 py-2 text-center text-gray-700 tabular-nums">{i.totalPurchased}</td>
-                          <td className="px-2 py-2 text-center text-blue-600 tabular-nums">{i.totalDispatched}</td>
-                          <td className="px-2 py-2 text-center text-amber-600 tabular-nums">{i.totalReturned}</td>
-                          <td className="px-2 py-2 text-center"><span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${st.badge}`}>{i.availableStock}</span></td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <CollapsibleSection title="Top Items by Spend" badge={(s.topItems || []).length}>
+              {(s.topItems || []).length ? (
+                <div className="space-y-2">
+                  {s.topItems.map((i, idx) => (
+                    <div key={i.itemName} className="flex items-center gap-3 py-1 border-b border-gray-50 last:border-0">
+                      <span className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0 bg-gray-100 text-gray-600">{idx + 1}</span>
+                      <span className="text-sm text-gray-700 flex-1 truncate" title={i.itemName}>{i.itemName}</span>
+                      <span className="text-[11px] text-gray-400 whitespace-nowrap">{i.entries} entr{i.entries === 1 ? 'y' : 'ies'}</span>
+                      <span className="text-sm font-semibold text-emerald-600 whitespace-nowrap w-20 text-right">{inr(i.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : <p className="text-sm text-gray-500 text-center py-4">No purchases yet</p>}
+            </CollapsibleSection>
+
+            <CollapsibleSection title="Warehouse Receipt Status" badge={s.totalEntries || 0}>
+              <div className="space-y-1.5">
+                {receiptRows.map(([key, n]) => {
+                  const meta = receiptStatusMeta(key);
+                  return (
+                    <div key={key} className="flex items-center gap-3 py-1.5 border-b border-gray-50 last:border-0">
+                      <span className={`h-2.5 w-2.5 rounded-full ${meta.dot}`}></span>
+                      <span className="text-sm text-gray-700 flex-1">{meta.label}</span>
+                      <span className="text-sm font-semibold text-gray-800 tabular-nums">{n || 0}</span>
+                    </div>
+                  );
+                })}
+                <p className="text-[11px] text-gray-400 pt-1">Saved purchases go straight to the Warehouse at their storage location, which confirms what arrives.</p>
               </div>
-            ) : <p className="text-sm text-gray-500 text-center py-4">No inventory yet</p>}
-          </CollapsibleSection>
+            </CollapsibleSection>
+          </div>
 
           {/* Recent purchases */}
           <div className="space-y-2">
@@ -257,15 +185,7 @@ const PurchaseDashboard = () => {
           </div>
 
           {detailEntry && (
-            <PurchaseDetailPanel
-              entry={detailEntry}
-              currentUser={user}
-              onClose={() => setDetailEntry(null)}
-              onReceive={canReceive(user, detailEntry) ? (e) => { setDetailEntry(null); setReceiveTarget(e); } : undefined}
-            />
-          )}
-          {receiveTarget && (
-            <ReceiveModal entry={receiveTarget} onClose={() => setReceiveTarget(null)} onSubmit={handleReceive} />
+            <PurchaseDetailPanel entry={detailEntry} currentUser={user} onClose={() => setDetailEntry(null)} />
           )}
           {showExport && <ExportModal onClose={() => setShowExport(false)} onExport={handleExport} />}
         </div>

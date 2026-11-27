@@ -36,6 +36,11 @@ const colorClasses = {
     icon: 'bg-cyan-100 text-cyan-600',
     btn: 'bg-cyan-600 hover:bg-cyan-700',
   },
+  indigo: {
+    ring: 'hover:border-indigo-500 hover:shadow-indigo-100',
+    icon: 'bg-indigo-100 text-indigo-600',
+    btn: 'bg-indigo-600 hover:bg-indigo-700',
+  },
 };
 
 const SelectDepartment = () => {
@@ -63,6 +68,7 @@ const SelectDepartment = () => {
       purchase: '/purchase/dashboard',
       finance: '/finance/dashboard',
       operations: '/operations/dashboard',
+      warehouse: '/warehouse/dashboard',
     }[deptKey] || '/admin/dashboard';
     navigate(home, { replace: true });
   };

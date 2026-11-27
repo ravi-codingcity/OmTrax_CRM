@@ -3,7 +3,7 @@
 // the API would refuse. The backend remains the enforcement point.
 
 export const FINANCE_ROLES = ['finance_manager', 'accounts_executive'];
-export const PURCHASE_ROLES = ['purchase_manager', 'branch_manager', 'warehouse_manager'];
+export const PURCHASE_ROLES = ['purchase_manager'];
 
 export const isCrmAdmin = (user) => ['admin', 'director'].includes(user?.role);
 export const isFinanceUser = (user) => FINANCE_ROLES.includes(user?.role);
@@ -31,6 +31,19 @@ export const canManageVendors = canEditVendors;
 // Purchase users — Purchase Managers included — are deliberately excluded.
 export const canReviewKyc = (user) => isCrmAdmin(user) || isFinanceUser(user);
 
+// Vendor Codes may be seen, added and changed by the Finance team, admin and
+// director — nobody else. The backend enforces the same rule
+// (canManageVendorCode) and never sends a code to anyone else; this only keeps
+// the UI from showing what it could not use.
+export const canManageVendorCode = (user) => isCrmAdmin(user) || isFinanceUser(user);
+
+// How codes are compared, mirroring the backend: spaces at the ends dropped,
+// runs of spaces inside collapsed, letter case ignored.
+export const tidyVendorCode = (value) => String(value ?? '').trim().replace(/\s+/g, ' ');
+export const vendorCodeKey = (value) => tidyVendorCode(value).toUpperCase();
+export const VENDOR_CODE_MAX = 30;
+export const VENDOR_CODE_RX = /^[A-Za-z0-9][A-Za-z0-9 ._/-]*$/;
+
 // Purchase Orders are the Purchase Manager's (and Admin's) to create
 export const canManagePurchaseOrders = (user) => isCrmAdmin(user) || isPurchaseManager(user);
 export const canViewPurchaseOrders = (user) => isCrmAdmin(user) || isPurchaseUser(user);
@@ -49,6 +62,37 @@ export const KYC_STATUSES = [
 // Sent back by Finance and not yet resubmitted by the vendor
 export const isAwaitingCorrection = (vendor) =>
   ['correction_required', 'correction_sent'].includes(vendor?.kycStatus);
+
+/**
+ * The categories Finance sees — on the Finance Dashboard cards AND as the
+ * filters of the Finance vendor table, so a card and the list it opens always
+ * agree. Every KYC status belongs to exactly one category, so the cards add up
+ * to Total Vendors. `onlyIfAny` categories appear only when they have records.
+ */
+export const FINANCE_KYC_GROUPS = [
+  { key: 'pending', label: 'Pending KYC', hint: 'Link sent · not submitted yet', statuses: ['sent'], tone: 'text-gray-600' },
+  { key: 'submitted', label: 'Submitted', hint: 'Awaiting Finance review', statuses: ['submitted'], tone: 'text-amber-600' },
+  { key: 'under_review', label: 'Under Review', hint: 'Finance is reviewing', statuses: ['under_review'], tone: 'text-indigo-600' },
+  { key: 'sent_back', label: 'Sent Back', hint: 'Returned for correction', statuses: ['correction_required', 'correction_sent'], tone: 'text-orange-600' },
+  { key: 'approved', label: 'Approved', hint: 'KYC approved', statuses: ['approved'], tone: 'text-green-600' },
+  { key: 'rejected', label: 'Rejected', hint: 'KYC rejected', statuses: ['rejected'], tone: 'text-red-600' },
+  // Added through "Add Vendor" and never sent a KYC link — not Pending KYC
+  { key: 'not_sent', label: 'No KYC Link', hint: 'Added manually · no link sent', statuses: ['not_sent'], tone: 'text-gray-500', onlyIfAny: true },
+];
+// Not a card: what the "awaiting your review" banner shows (both stages)
+export const FINANCE_REVIEW_GROUP = {
+  key: 'review', label: 'Awaiting Your Review', hint: 'Submitted + Under Review', statuses: ['submitted', 'under_review'],
+};
+export const financeGroupByKey = (key) =>
+  [...FINANCE_KYC_GROUPS, FINANCE_REVIEW_GROUP].find((g) => g.key === key) || null;
+// A category's count from the stats API's per-status counts
+export const financeGroupCount = (stats, group) =>
+  group.statuses.reduce((n, st) => n + (stats?.[st] || 0), 0);
+
+// A KYC link still waiting for the vendor, but past its expiry date — the
+// vendor cannot submit until the department generates a new link
+export const isLinkExpired = (vendor) =>
+  vendor?.kycStatus === 'sent' && !!vendor.kycTokenExpiresAt && new Date(vendor.kycTokenExpiresAt) <= new Date();
 
 // The correction round in progress, or null (mirrors Vendor.openCorrection)
 export const openCorrection = (vendor) => {

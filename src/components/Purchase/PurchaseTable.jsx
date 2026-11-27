@@ -1,4 +1,4 @@
-import { stockStatus, canManagePurchase, formatQuantity, canModifyEntry, creatorName, creatorBranch } from '../../config/purchase';
+import { canManagePurchase, formatQuantity, canModifyEntry, creatorName, creatorBranch, receiptStatusMeta, receivedLabel } from '../../config/purchase';
 
 const fmtDate = (d) => {
   if (!d) return '—';
@@ -29,7 +29,7 @@ const RecordButton = ({ onClick, locked }) => (
 );
 
 // Fixed-width columns so the table always fits the page (no horizontal scroll)
-const COLS = ['5%', '18%', '10%', '11%', '8%', '9%', '7%', '9%', '5%', '5%', '8%'];
+const COLS = ['8%', '18%', '10%', '12%', '8%', '9%', '7%', '9%', '7%', '7%'];
 
 const PurchaseTable = ({ entries, currentUser, onOpenDetails }) => {
   const manage = canManagePurchase(currentUser);
@@ -66,15 +66,14 @@ const PurchaseTable = ({ entries, currentUser, onOpenDetails }) => {
                 <th className={`${headCls} text-center`}>Qty</th>
                 <th className={`${headCls} text-right`}>Price</th>
                 <th className={`${headCls} text-right`}>Total</th>
-                <th className={`${headCls} text-center`} title="Dispatched">Disp.</th>
-                <th className={`${headCls} text-center`} title="Returned">Ret.</th>
-                <th className={`${headCls} text-center`} title="Available Stock">Avail.</th>
+                <th className={`${headCls} text-center`} title="Quantity confirmed by the Warehouse">Recd.</th>
+                <th className={`${headCls} text-center`} title="Warehouse receipt status">Warehouse</th>
                 {showActions && <th className={`${headCls} text-center`}>Record</th>}
               </tr>
             </thead>
             <tbody>
               {entries.map((e) => {
-                const st = stockStatus(e.availableStock);
+                const rs = receiptStatusMeta(e.receiptStatus);
                 const locked = manage && !canModifyEntry(currentUser, e);
                 const branch = creatorBranch(e);
                 const pending = e.receiptStatus === 'pending';
@@ -94,10 +93,9 @@ const PurchaseTable = ({ entries, currentUser, onOpenDetails }) => {
                     </td>
                     <td className={`${cellCls} text-right text-gray-600 tabular-nums truncate`}>{inr(e.unitPrice)}</td>
                     <td className={`${cellCls} text-right font-semibold text-gray-800 tabular-nums truncate`}>{inr(e.totalAmount)}</td>
-                    <td className={`${cellCls} text-center text-blue-600 tabular-nums`}>{e.totalDispatched}</td>
-                    <td className={`${cellCls} text-center text-amber-600 tabular-nums`}>{e.totalReturned}</td>
+                    <td className={`${cellCls} text-center text-green-700 tabular-nums truncate`}>{receivedLabel(e)}</td>
                     <td className={`${cellCls} text-center`}>
-                      <span className={`inline-block px-1.5 py-0.5 rounded-full text-[11px] font-semibold ${st.badge}`}>{e.availableStock}</span>
+                      <span className={`inline-block px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-tight ${rs.badge}`}>{rs.label}</span>
                     </td>
                     {showActions && (
                       <td className={`${cellCls} text-center`}>
@@ -115,7 +113,7 @@ const PurchaseTable = ({ entries, currentUser, onOpenDetails }) => {
       {/* Mobile cards */}
       <div className="md:hidden space-y-2.5">
         {entries.map((e) => {
-          const st = stockStatus(e.availableStock);
+          const rs = receiptStatusMeta(e.receiptStatus);
           const locked = manage && !canModifyEntry(currentUser, e);
           const branch = creatorBranch(e);
           const pending = e.receiptStatus === 'pending';
@@ -126,7 +124,7 @@ const PurchaseTable = ({ entries, currentUser, onOpenDetails }) => {
                   <p className="font-semibold text-gray-800 text-sm truncate">{e.itemName}</p>
                   <p className="text-xs text-gray-500 truncate">{e.storageLocation || 'No location'} · {e.supplier || 'No supplier'}</p>
                 </div>
-                <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${st.badge}`}>{st.label}</span>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold flex-shrink-0 ${rs.badge}`}>{rs.label}</span>
               </div>
               <div className="mt-1.5 text-[11px] text-gray-600">
                 <span className="font-medium text-gray-800">{formatQuantity(e.quantityPurchased, e.unit)}</span> purchased · {inr(e.totalAmount)}
@@ -135,11 +133,9 @@ const PurchaseTable = ({ entries, currentUser, onOpenDetails }) => {
                 <span className="font-medium text-gray-700">{creatorName(e)}</span>
                 {branch && <span className="text-gray-400"> · {branch}</span>}
               </p>
-              <div className="mt-2 grid grid-cols-4 gap-1.5 text-center">
+              <div className="mt-2 grid grid-cols-2 gap-1.5 text-center">
                 <div className="bg-gray-50 rounded py-1"><p className="text-[13px] font-bold text-gray-800">{e.quantityPurchased}</p><p className="text-[9px] text-gray-500">Purchased</p></div>
-                <div className="bg-gray-50 rounded py-1"><p className="text-[13px] font-bold text-blue-600">{e.totalDispatched}</p><p className="text-[9px] text-gray-500">Dispatched</p></div>
-                <div className="bg-gray-50 rounded py-1"><p className="text-[13px] font-bold text-amber-600">{e.totalReturned}</p><p className="text-[9px] text-gray-500">Returned</p></div>
-                <div className="bg-gray-50 rounded py-1"><p className="text-[13px] font-bold text-green-600">{e.availableStock}</p><p className="text-[9px] text-gray-500">Available</p></div>
+                <div className="bg-gray-50 rounded py-1"><p className="text-[13px] font-bold text-green-700">{receivedLabel(e)}</p><p className="text-[9px] text-gray-500">Received by Warehouse</p></div>
               </div>
               {showActions && (
                 <div className="mt-2.5 border-t border-gray-100 pt-2">

@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { fmtDateTime, kycDepartmentLabel } from '../../config/finance';
+import { KYC_LINK_VALID_DAYS } from '../../config/kyc';
 
 /**
  * "Generate Correction KYC Link" — offered to the department that owns a KYC
@@ -85,7 +86,7 @@ const CorrectionLinkModal = ({ vendor, onClose, onLoadOptions, onGenerate, onMar
     const body = encodeURIComponent(
       'Hello,\n\nPlease correct the following in your vendor KYC using the secure link below:\n\n'
       + `${result.fields.map((f) => `- ${f.label}`).join('\n')}\n\n${result.kycLink}\n\n`
-      + 'Only these items are asked for. The link is unique to you and will expire in 30 days.\n\nRegards,\nOmTrax'
+      + `Only these items are asked for. The link is unique to you and will expire in ${KYC_LINK_VALID_DAYS} days.\n\nRegards,\nOmTrax`
     );
     window.open(`mailto:${vendor.email || ''}?subject=${subject}&body=${body}`, '_blank');
     share('email');
@@ -202,7 +203,7 @@ const CorrectionLinkModal = ({ vendor, onClose, onLoadOptions, onGenerate, onMar
                   </button>
                 </div>
                 <p className="text-[11px] text-gray-500 mt-1.5">
-                  Expires in 30 days and locks once the vendor resubmits. It then returns to Finance for review.
+                  Expires in {KYC_LINK_VALID_DAYS} days and locks once the vendor resubmits. It then returns to Finance for review.
                 </p>
               </div>
               <div className="bg-gray-50 rounded-lg px-3 py-2">

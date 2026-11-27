@@ -83,16 +83,6 @@ export const PurchaseProvider = ({ children }) => {
     }
   }, []);
 
-  const fetchInventory = useCallback(async () => {
-    try {
-      const res = await purchaseAPI.getInventory();
-      return res.data.data || [];
-    } catch (err) {
-      console.error('Error fetching inventory:', err);
-      return [];
-    }
-  }, []);
-
   const createItem = useCallback(async (payload) => {
     try {
       const res = await purchaseAPI.createItem(payload);
@@ -144,36 +134,6 @@ export const PurchaseProvider = ({ children }) => {
     }
   }, []);
 
-  const receiveEntry = useCallback(async (id, payload) => {
-    try {
-      const res = await purchaseAPI.receive(id, payload);
-      upsertEntry(res.data.data);
-      return { success: true, data: res.data.data };
-    } catch (err) {
-      return { success: false, message: err.response?.data?.message || 'Failed to update receipt status' };
-    }
-  }, []);
-
-  const dispatchItem = useCallback(async (id, payload) => {
-    try {
-      const res = await purchaseAPI.dispatch(id, payload);
-      upsertEntry(res.data.data);
-      return { success: true, data: res.data.data };
-    } catch (err) {
-      return { success: false, message: err.response?.data?.message || 'Failed to record dispatch' };
-    }
-  }, []);
-
-  const returnItem = useCallback(async (id, payload) => {
-    try {
-      const res = await purchaseAPI.return(id, payload);
-      upsertEntry(res.data.data);
-      return { success: true, data: res.data.data };
-    } catch (err) {
-      return { success: false, message: err.response?.data?.message || 'Failed to record return' };
-    }
-  }, []);
-
   return (
     <PurchaseContext.Provider
       value={{
@@ -188,14 +148,10 @@ export const PurchaseProvider = ({ children }) => {
         fetchLocations,
         createSupplier,
         fetchStats,
-        fetchInventory,
         createItem,
         addEntry,
         updateEntry,
         deleteEntry,
-        receiveEntry,
-        dispatchItem,
-        returnItem,
       }}
     >
       {children}

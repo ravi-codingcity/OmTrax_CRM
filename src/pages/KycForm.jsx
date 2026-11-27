@@ -14,7 +14,7 @@ import {
   KYC_DOCUMENT_FIELDS, MAX_FILE_MB,
   URP_VALUE, isUrp, isValidGst, documentsFor, OTHER_SERVICES,
   INDIAN_STATES, CITIES_BY_STATE, COMPANY_SIZES, MAX_OTHER_STATE_GST, formConfigFor,
-  documentFieldsFor, VEHICLE_SERVICE,
+  documentFieldsFor, VEHICLE_SERVICE, ALL_INDIA, isAllIndia,
 } from '../config/kyc';
 import omtrax_logo from '../assets/OmTrax.png';
 
@@ -165,6 +165,8 @@ const KycForm = () => {
   const [materialOptions, setMaterialOptions] = useState([]);
   const [serviceOptions, setServiceOptions] = useState(OTHER_SERVICES);
   const [stateOptions, setStateOptions] = useState(INDIAN_STATES);
+  // "All India" — offered in Service Locations only, never as a GST state
+  const [allIndiaOption, setAllIndiaOption] = useState(ALL_INDIA);
   const [cityOptions, setCityOptions] = useState(CITIES_BY_STATE);
   const [companySizeOptions, setCompanySizeOptions] = useState(COMPANY_SIZES);
   // Where the vendor operates: many states, each with optional cities
@@ -244,6 +246,7 @@ const KycForm = () => {
       if (Array.isArray(d.materialOptions)) setMaterialOptions(d.materialOptions);
       if (Array.isArray(d.serviceOptions) && d.serviceOptions.length) setServiceOptions(d.serviceOptions);
       if (Array.isArray(d.stateOptions) && d.stateOptions.length) setStateOptions(d.stateOptions);
+      if (typeof d.allIndiaOption === 'string' && d.allIndiaOption) setAllIndiaOption(d.allIndiaOption);
       if (d.citiesByState && typeof d.citiesByState === 'object') setCityOptions(d.citiesByState);
       if (Array.isArray(d.serviceLocations) && d.serviceLocations.length) {
         setServiceLocations(d.serviceLocations.map((l) => ({
@@ -422,6 +425,9 @@ const KycForm = () => {
       if (seenLocationStates.has(st)) problems.push(`${st} is listed twice in Service Locations`);
       seenLocationStates.add(st);
     });
+    if (show('serviceLocations') && serviceLocations.length > 1 && serviceLocations.some((l) => isAllIndia(l.state))) {
+      problems.push(`${allIndiaOption} cannot be combined with individual States / UTs`);
+    }
 
     if (hasOtherStateGst && show('otherStateGst')) {
       const seen = new Set();
@@ -486,7 +492,7 @@ const KycForm = () => {
     try {
       const res = await kycAPI.submit(token, fd, (pct) => {
         setProgress(pct);
-        // Once the bytes are up, the wait is Cloudinary + the database
+        // Once the bytes are up, the wait is the server storing the documents
         if (pct >= 100) setStage('Saving your details securely...');
       });
       setResult(res.data);
@@ -494,15 +500,67 @@ const KycForm = () => {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       const data = err.response?.data;
-      let messages;
-      if (err.code === 'ECONNABORTED') {
-        messages = ['The upload took too long. Check your connection and try again — nothing has been saved.'];
-      } else if (!err.response) {
-        messages = ['Could not reach the server. Check your connection and try again.'];
-      } else {
-        messages = data?.errors?.length ? data.errors : [data?.message || 'Submission failed. Please try again.'];
+      // What the vendor sent, for the "received" screen when the server
+      // confirms the submission after the fact
+      const received = (message) => ({
+        message,
+        data: {
+          vendorName: form.vendorName,
+          materials: materials.length,
+          services: services.length,
+          documents: fileCount,
+          ...(inCorrection ? { correction: true, corrected: correction.fields.map((c) => c.label) } : {}),
+        },
+      });
+      const finish = (message) => {
+        setResult(received(message));
+        setState('done');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+
+      if (err.response?.status === 409 && data?.status === 'already_submitted') {
+        // The link was already used — usually an earlier attempt that went
+        // through although its confirmation never reached the vendor
+        finish('Your KYC has already been received and is with our Finance team for review.');
+        return;
       }
-      setErrors(messages);
+
+      // Quoted to OmTrax, it finds this attempt in the server log
+      const ref = err.kycReference ? ` (Reference: ${err.kycReference})` : '';
+      if (err.response) {
+        // The server answered: show exactly what it said (it names any
+        // document that could not be stored)
+        setErrors(data?.errors?.length ? data.errors : [(data?.message || 'Submission failed. Please try again.') + ref]);
+      } else {
+        // No answer came back. Find out whether it was recorded before telling
+        // the vendor anything — never claim "nothing was saved" unchecked.
+        setStage('Checking whether your submission was received...');
+        const outcome = await kycAPI.checkSubmitted(token);
+        if (outcome === 'submitted') {
+          finish('Your KYC was received and is now with our Finance team for review.');
+          return;
+        }
+        const sent = err.kycPercent || 0;
+        const saved = outcome === 'open' ? 'Nothing was saved. ' : '';
+        const unsure = outcome === 'unknown'
+          ? ' If reopening this link says the form was already submitted, your KYC was received.'
+          : '';
+        let message;
+        if (err.kycPhase === 'no_reply') {
+          message = outcome === 'open'
+            ? 'Your documents were sent, but our server did not confirm the submission and nothing was saved. '
+              + 'This is a problem on our side, not your connection — please try again in a few minutes. '
+              + 'If it keeps happening, contact your OmTrax representative.'
+            : `Your documents were sent, but we could not confirm the submission.${unsure || ' Please submit again.'}`;
+        } else if (err.kycPhase === 'upload_stalled') {
+          message = `Your connection stopped while sending the documents (${sent}% sent). ${saved}`
+            + `Please check your internet connection and submit again.${unsure}`;
+        } else {
+          message = `The connection was lost while sending the documents (${sent}% sent). ${saved}`
+            + `Please check your internet connection and submit again.${unsure}`;
+        }
+        setErrors([message + ref]);
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       // Always clear, so the form can never be left stuck on "submitting"
@@ -788,13 +846,14 @@ const KycForm = () => {
             title="Service Locations"
             step={stepOf('locations')}
             required
-            hint="At least one State — cities optional"
+            hint={`At least one State, or ${allIndiaOption} — cities optional`}
           >
             <ServiceLocationSelector
               locations={serviceLocations}
               onChange={setServiceLocations}
               stateOptions={stateOptions}
               citiesByState={cityOptions}
+              allIndiaOption={allIndiaOption}
               disabled={submitting}
               maxStates={stateOptions.length}
             />
