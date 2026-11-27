@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useVendors } from '../../context/VendorContext';
+import useLiveRefresh from '../../hooks/useLiveRefresh';
 import MainLayout from '../../components/Layout/MainLayout';
 import PullToRefresh from '../../components/Common/PullToRefresh';
 import VendorTable from '../../components/Vendor/VendorTable';
@@ -75,6 +76,8 @@ const VendorsPage = ({ department = 'purchase' }) => {
 
   const loadData = useCallback(async () => { await fetchVendors(); }, [fetchVendors]);
   useEffect(() => { loadData(); }, [loadData]);
+  // KYCs are submitted from outside the CRM: keep the list current while open
+  useLiveRefresh(loadData);
 
   const flash = (m) => { setMessage(m); setTimeout(() => setMessage(''), 3500); };
 

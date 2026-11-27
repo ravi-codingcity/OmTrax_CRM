@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useVendors } from '../../context/VendorContext';
+import useLiveRefresh from '../../hooks/useLiveRefresh';
 import CollapsibleSection from '../Common/CollapsibleSection';
 import {
   kycStatusMeta, kycDepartmentShort, isAwaitingFinance, fmtDate,
@@ -27,6 +28,8 @@ const VendorKycSummary = () => {
   }, [fetchVendors, fetchStats]);
 
   useEffect(() => { load(); }, [load]);
+  // KYCs are submitted from outside the CRM: keep the counts current while open
+  useLiveRefresh(load);
 
   const { pending, recent, counts } = useMemo(() => {
     const p = vendors.filter(isAwaitingFinance);

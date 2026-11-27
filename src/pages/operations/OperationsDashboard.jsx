@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useVendors } from '../../context/VendorContext';
+import useLiveRefresh from '../../hooks/useLiveRefresh';
 import MainLayout from '../../components/Layout/MainLayout';
 import PullToRefresh from '../../components/Common/PullToRefresh';
 import KycReviewPanel from '../../components/Vendor/KycReviewPanel';
@@ -66,6 +67,8 @@ const OperationsDashboard = () => {
   }, [fetchVendors, fetchStats]);
 
   useEffect(() => { loadData(); }, [loadData]);
+  // KYCs are submitted from outside the CRM: keep the list current while open
+  useLiveRefresh(loadData);
 
   const s = stats || {};
 
