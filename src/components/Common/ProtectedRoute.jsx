@@ -1,20 +1,14 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useDepartment } from '../../context/DepartmentContext';
+import { homePathFor } from '../../config/departments';
 
 const ProtectedRoute = ({ children, requiredRole, requiredDepartment, allowWithoutDepartment = false, allowBusinessSub = false }) => {
   const { user, isAdmin, loading } = useAuth();
   const { hasSelectedDepartment, activeDepartment } = useDepartment();
 
   // Home path for a non-admin user based on their department
-  const homePath = () =>
-    ({
-      hr: '/hr/dashboard',
-      purchase: '/purchase/dashboard',
-      warehouse: '/warehouse/dashboard',
-      finance: '/finance/dashboard',
-      director: '/director/dashboard',
-    }[activeDepartment] || '/sales/new-entry');
+  const homePath = () => homePathFor(activeDepartment);
 
   // Show loading state while checking authentication
   if (loading) {

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useDepartment } from '../context/DepartmentContext';
-import { departmentsForUser } from '../config/departments';
+import { departmentsForUser, DEPARTMENT_HOME, landingPathFor } from '../config/departments';
 import omtrax_logo from '../assets/OmTrax.png';
 
 const colorClasses = {
@@ -53,23 +53,17 @@ const SelectDepartment = () => {
     if (!user) {
       navigate('/login', { replace: true });
     } else if (!isAdmin()) {
-      navigate('/sales/new-entry', { replace: true });
+      navigate(landingPathFor(user), { replace: true });
     }
   }, [user, isAdmin, navigate]);
 
   const handleSelect = (deptKey) => {
     setActiveDepartment(deptKey);
-    // Every department lands on its own home. Anything missing here falls back
-    // to the admin Leads dashboard, which is why Operations must be listed —
-    // it has no Leads section of its own.
-    const home = {
-      director: '/director/dashboard',
-      hr: '/hr/dashboard',
-      purchase: '/purchase/dashboard',
-      finance: '/finance/dashboard',
-      operations: '/operations/dashboard',
-      warehouse: '/warehouse/dashboard',
-    }[deptKey] || '/admin/dashboard';
+    // Every department lands on its own home; Relocation (Sales) opens the
+    // admin Leads dashboard rather than the salesperson New Entry page
+    const home = deptKey !== 'relocation' && DEPARTMENT_HOME[deptKey]
+      ? DEPARTMENT_HOME[deptKey]
+      : '/admin/dashboard';
     navigate(home, { replace: true });
   };
 

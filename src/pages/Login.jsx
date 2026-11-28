@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { landingPathFor } from '../config/departments';
 import omtrax_logo from '../assets/OmTrax.png';
 
 const Login = () => {
@@ -15,23 +16,7 @@ const Login = () => {
   // Redirect if already logged in
   useEffect(() => {
     if (user && !loading) {
-      if (user.role === 'admin') {
-        navigate('/select-department', { replace: true });
-      } else if (user.role === 'business_sub') {
-        navigate('/sales/business', { replace: true });
-      } else if (user.department === 'hr') {
-        navigate('/hr/dashboard', { replace: true });
-      } else if (user.department === 'purchase') {
-        navigate('/purchase/dashboard', { replace: true });
-      } else if (user.department === 'warehouse') {
-        navigate('/warehouse/dashboard', { replace: true });
-      } else if (user.department === 'finance') {
-        navigate('/finance/dashboard', { replace: true });
-      } else if (user.department === 'director') {
-        navigate('/director/dashboard', { replace: true });
-      } else {
-        navigate('/sales/new-entry', { replace: true });
-      }
+      navigate(landingPathFor(user), { replace: true });
     }
   }, [user, loading, navigate]);
 
@@ -44,23 +29,7 @@ const Login = () => {
       const result = await login(username, password);
       
       if (result.success) {
-        if (result.user.role === 'admin') {
-          navigate('/select-department', { replace: true });
-        } else if (result.user.role === 'business_sub') {
-          navigate('/sales/business', { replace: true });
-        } else if (result.user.department === 'hr') {
-          navigate('/hr/dashboard', { replace: true });
-        } else if (result.user.department === 'purchase') {
-          navigate('/purchase/dashboard', { replace: true });
-        } else if (result.user.department === 'warehouse') {
-          navigate('/warehouse/dashboard', { replace: true });
-        } else if (result.user.department === 'finance') {
-          navigate('/finance/dashboard', { replace: true });
-        } else if (result.user.department === 'director') {
-          navigate('/director/dashboard', { replace: true });
-        } else {
-          navigate('/sales/new-entry', { replace: true });
-        }
+        navigate(landingPathFor(result.user), { replace: true });
       } else {
         setError(result.message || 'Invalid username or password');
       }

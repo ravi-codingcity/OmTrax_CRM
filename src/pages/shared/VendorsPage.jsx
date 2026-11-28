@@ -13,10 +13,10 @@ import CorrectionLinkModal from '../../components/Vendor/CorrectionLinkModal';
 import VendorCodeModal from '../../components/Vendor/VendorCodeModal';
 import {
   KYC_STATUSES, kycStatusMeta, canEditVendors, canReviewKyc, isCrmAdmin,
-  canManageVendorCode, vendorCodeKey,
+  canManageVendorCode, vendorCodeKey, canManageAlice,
   FINANCE_KYC_GROUPS, financeGroupByKey, isLinkExpired,
 } from '../../config/finance';
-import { kycTypesForUser, canGenerateCorrectionLink } from '../../config/departments';
+import { kycTypesForUser, canGenerateCorrectionLink, seesOnlyOwnKyc } from '../../config/departments';
 
 /**
  * The shared vendor register. Purchase and Finance render the SAME data from
@@ -25,7 +25,7 @@ import { kycTypesForUser, canGenerateCorrectionLink } from '../../config/departm
 const VendorsPage = ({ department = 'purchase' }) => {
   const { user } = useAuth();
   const {
-    vendors, loading, fetchVendors, getVendor,
+    vendors, loading, fetchVendors, getVendor, setAlice,
     addVendor, createKycRequest, updateVendor, deleteVendor,
     markKycLinkSent, startKycReview, decideKyc, getSavedKycLink,
     requestKycCorrection, getCorrectionOptions, generateCorrectionLink,
@@ -43,6 +43,8 @@ const VendorsPage = ({ department = 'purchase' }) => {
   // Vendor Codes are for Finance, admin and director only — the column and its
   // actions exist only for them (the API sends codes to nobody else)
   const mayVendorCode = canManageVendorCode(user);
+  // The Accounts Team's "Alice" column (Accounts Executive only)
+  const mayAlice = canManageAlice(user);
 
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
@@ -89,10 +91,10 @@ const VendorsPage = ({ department = 'purchase' }) => {
       if (sourceFilter && (v.kycType || 'purchase') !== sourceFilter) return false;
       if (!term) return true;
       return [v.vendorName, v.companyName, v.contactPerson, v.email, v.phone, v.gstNumber, v.panNumber,
-        ...(mayVendorCode ? [v.vendorCode] : [])]
+        ...(mayVendorCode ? [v.vendorCode] : []), ...(mayAlice ? [v.alice] : [])]
         .some((f) => (f || '').toLowerCase().includes(term));
     });
-  }, [vendors, search, statusFilter, statusGroup, sourceFilter, mayVendorCode]);
+  }, [vendors, search, statusFilter, statusGroup, sourceFilter, mayVendorCode, mayAlice]);
 
   // Codes already in the list, so a duplicate is flagged before asking the server
   const knownCodes = useMemo(() => (mayVendorCode
@@ -210,6 +212,7 @@ const VendorsPage = ({ department = 'purchase' }) => {
                   ? 'Review vendor KYC submissions and record approval decisions.'
                   : 'Manage vendors, share KYC forms and track Finance approval.'}
                 {' '}Shared with {isFinanceView ? 'Purchase' : 'Finance'}.
+                {seesOnlyOwnKyc(user) && <span className="block text-cyan-700 font-medium">Showing only the KYC links you generated.</span>}
               </p>
             </div>
             <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
@@ -317,7 +320,8 @@ const VendorsPage = ({ department = 'purchase' }) => {
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder={mayVendorCode ? 'Search vendor, Vendor Code, company, contact, GST, PAN...' : 'Search vendor, company, contact, GST, PAN...'}
+                  placeholder={mayAlice ? 'Search Alice, vendor, Vendor Code, company, contact, GST, PAN...'
+                    : mayVendorCode ? 'Search vendor, Vendor Code, company, contact, GST, PAN...' : 'Search vendor, company, contact, GST, PAN...'}
                   className="w-full pl-8 pr-3 py-1.5 text-sm border border-gray-200 rounded-lg focus:ring-1 focus:ring-amber-500 focus:border-amber-500"
                 />
               </div>
@@ -373,6 +377,7 @@ const VendorsPage = ({ department = 'purchase' }) => {
             canCorrect={(v) => canGenerateCorrectionLink(user, v.kycType || 'purchase')}
             showVendorCode={mayVendorCode}
             onVendorCode={mayVendorCode ? setCodeTarget : null}
+            onSaveAlice={mayAlice ? setAlice : null}
             emptyMessage={search || statusFilter ? 'No vendors match these filters' : 'No vendors yet'}
           />
 

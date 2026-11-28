@@ -220,6 +220,21 @@ export const VendorProvider = ({ children }) => {
     ? { ...v, vendorCode: data.vendorCode, vendorCodeAssignedAt: data.vendorCodeAssignedAt, vendorCodeAssignedByName: data.vendorCodeAssignedByName }
     : v)));
 
+  // The Accounts Team's "Alice" reference: saved on its own, then merged into
+  // the row so nothing else on it changes
+  const setAlice = useCallback(async (id, value) => {
+    try {
+      const res = await vendorAPI.setAlice(id, value);
+      const d = res.data.data;
+      setVendors((prev) => prev.map((v) => (v._id === id
+        ? { ...v, alice: d.alice, aliceUpdatedAt: d.aliceUpdatedAt, aliceUpdatedByName: d.aliceUpdatedByName }
+        : v)));
+      return { success: true, data: d, message: res.data.message };
+    } catch (err) {
+      return { success: false, message: err.response?.data?.message || 'Could not save Alice' };
+    }
+  }, []);
+
   const checkVendorCode = useCallback(async (code, vendorId) => {
     try {
       const res = await vendorAPI.checkVendorCode(code, vendorId);
@@ -255,6 +270,7 @@ export const VendorProvider = ({ children }) => {
         vendors,
         loading,
         fetchVendors,
+        setAlice,
         fetchStats,
         getVendor,
         addVendor,

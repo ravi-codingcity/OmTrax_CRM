@@ -121,6 +121,9 @@ const FINANCE_ROLES = ['finance_manager', 'accounts_executive'];
 const PURCHASE_ROLES = ['purchase_manager'];
 
 export const isOperationsUser = (user) => OPERATIONS_ROLES.includes(user?.role);
+// Mirrors seesOnlyOwnKyc in the backend, which does the actual restricting:
+// an Operations Executive sees only the KYC links they generated
+export const seesOnlyOwnKyc = (user) => user?.role === 'operations_executive';
 export const isFinanceUser = (user) => FINANCE_ROLES.includes(user?.role);
 export const isPurchaseUser = (user) => PURCHASE_ROLES.includes(user?.role);
 
@@ -153,6 +156,32 @@ export const kycTypesForUser = (user) =>
 
 export const kycTypeLabel = (value) =>
   KYC_TYPES.find((t) => t.value === value)?.short || 'Purchase';
+
+// Where each department's users land after login, and where they are sent
+// back to from a page outside their department. One list, used by the Login
+// page, ProtectedRoute and the department picker, so a department cannot be
+// missing from one of them (Operations once was, and its users landed on the
+// Sales New Entry page). Relocation is the Sales CRM: it starts on New Entry.
+export const DEPARTMENT_HOME = {
+  relocation: '/sales/new-entry',
+  hr: '/hr/dashboard',
+  purchase: '/purchase/dashboard',
+  warehouse: '/warehouse/dashboard',
+  finance: '/finance/dashboard',
+  operations: '/operations/dashboard',
+  director: '/director/dashboard',
+};
+export const homePathFor = (department) => DEPARTMENT_HOME[department] || DEPARTMENT_HOME.relocation;
+
+// Where a signed-in user starts. Admins choose a department first; the
+// restricted Business sub-account only has the Business page; everyone else
+// starts on their own department's home (department and role come from the
+// user record the server returned at login).
+export const landingPathFor = (user) => {
+  if (user?.role === 'admin') return '/select-department';
+  if (user?.role === 'business_sub') return '/sales/business';
+  return homePathFor(user?.department);
+};
 
 export const getDepartment = (key) =>
   DEPARTMENTS.find((d) => d.key === key) || DEPARTMENTS[0];

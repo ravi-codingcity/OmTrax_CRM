@@ -1,7 +1,8 @@
+import { useState } from 'react';
 import ActionMenu from '../Common/ActionMenu';
 import {
   kycStatusMeta, kycDepartmentShort, isAwaitingFinance, fmtDate,
-  isAwaitingCorrection, openCorrection, latestCorrection, isLinkExpired,
+  isAwaitingCorrection, openCorrection, latestCorrection, isLinkExpired, ALICE_MAX_LENGTH,
 } from '../../config/finance';
 
 const Icon = ({ d }) => (
@@ -30,6 +31,62 @@ const VendorCodeValue = ({ v }) => (v.vendorCode
     </span>
   ));
 
+// The Accounts Team's "Alice" reference, edited in place: click to edit,
+// Enter or leaving the field saves, Esc cancels. Rendered only for them.
+const AliceCell = ({ v, onSave, compact = false }) => {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const value = v.alice || '';
+  const updated = v.aliceUpdatedAt ? `Updated ${fmtDate(v.aliceUpdatedAt)}${v.aliceUpdatedByName ? ` by ${v.aliceUpdatedByName}` : ''}` : '';
+
+  const start = () => { setDraft(value); setError(''); setEditing(true); };
+  const save = async () => {
+    const next = draft.trim().replace(/\s+/g, ' ');
+    if (next === value) { setEditing(false); return; }
+    setSaving(true);
+    const res = await onSave(v._id, next);
+    setSaving(false);
+    if (res?.success) { setEditing(false); setError(''); } else setError(res?.message || 'Could not save');
+  };
+
+  if (editing) {
+    return (
+      <div>
+        <input
+          autoFocus
+          value={draft}
+          maxLength={ALICE_MAX_LENGTH}
+          disabled={saving}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); save(); }
+            if (e.key === 'Escape') { setEditing(false); setError(''); }
+          }}
+          onBlur={() => !saving && save()}
+          aria-label={`Alice for ${v.vendorName}`}
+          className={`w-full px-1.5 py-1 text-xs border rounded focus:ring-1 focus:ring-amber-500 focus:border-amber-500 ${error ? 'border-red-400 bg-red-50' : 'border-gray-300'}`}
+        />
+        {error && <p className="text-[10px] text-red-600 mt-0.5 leading-tight">{error}</p>}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={start}
+      title={value ? `${value}${updated ? `\n${updated}` : ''}\nClick to edit` : 'Add the Alice reference'}
+      aria-label={value ? `Edit Alice for ${v.vendorName}` : `Add Alice for ${v.vendorName}`}
+      className={`w-full text-left rounded px-1 py-0.5 hover:bg-amber-50 ${compact ? '' : 'truncate'}`}
+    >
+      {value
+        ? <span className="font-medium text-gray-800">{value}</span>
+        : <span className="text-gray-400">+ Add</span>}
+    </button>
+  );
+};
+
 // A name the team entered when generating the KYC link, not yet replaced by
 // the Legal Name the vendor submits
 const isTemporaryName = (v) => !!(v.nameIsPlaceholder && v.kycRequestName);
@@ -57,8 +114,12 @@ const VendorTable = ({
   // renders otherwise.
   showVendorCode = false,
   onVendorCode = null,
+  // Accounts Team only: the editable "Alice" column, first in the table. The
+  // page passes onSaveAlice only for such a user — nothing renders otherwise.
+  onSaveAlice = null,
   emptyMessage = 'No vendors found',
 }) => {
+  const showAlice = !!onSaveAlice;
   const showActions = !!(onView || onEdit || onReview || onDelete || onCopyLink || onCorrection || onVendorCode);
   const offersCorrection = (v) => !!onCorrection && isAwaitingCorrection(v) && !!openCorrection(v)
     && (!canCorrect || canCorrect(v));
@@ -109,20 +170,21 @@ const VendorTable = ({
   const headCls = 'sticky top-0 z-10 bg-amber-50 text-amber-900 border-b border-r border-amber-200 px-2 py-2 text-[11px] font-semibold text-left whitespace-nowrap';
   const cellCls = 'border-b border-r border-gray-200 px-2 py-2 align-middle';
   const COLS = [
-    ['vendor', null], showVendorCode && ['code', 92], ['contact', 112], ['gst', 116], ['items', 44], ['docs', 40],
+    showAlice && ['alice', 100], ['vendor', null], showVendorCode && ['code', 92], ['contact', 112], ['gst', 116], ['items', 44], ['docs', 40],
     ['status', 104], ['dept', 80], ['submitted', 80], ['review', 104], showActions && ['actions', 52],
   ].filter(Boolean);
 
   return (
     <>
       {/* Desktop table */}
-      <div className="hidden lg:block bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+      <div className={`${showAlice ? 'hidden xl:block' : 'hidden lg:block'} bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden`}>
         <table className="w-full table-fixed border-collapse text-xs">
           <colgroup>
             {COLS.map(([key, width]) => <col key={key} style={width ? { width: `${width}px` } : undefined} />)}
           </colgroup>
           <thead>
             <tr>
+              {showAlice && <th className={headCls} title="Accounts Team reference — visible only to Accounts">Alice</th>}
               <th className={headCls}>Vendor</th>
               {showVendorCode && <th className={headCls}>Vendor Code</th>}
               <th className={headCls}>Contact</th>
@@ -146,6 +208,7 @@ const VendorTable = ({
                   // Vendors waiting on Finance are highlighted so Purchase can spot them
                   className={pending ? 'bg-amber-50/60 hover:bg-amber-50' : 'hover:bg-gray-50'}
                 >
+                  {showAlice && <td className={cellCls}><AliceCell v={v} onSave={onSaveAlice} /></td>}
                   <td className={cellCls}>
                     <div className="flex items-start gap-1.5 min-w-0">
                       {pending && <span className="mt-1 w-1.5 h-1.5 rounded-full bg-amber-500 flex-shrink-0" title="Awaiting Finance approval" />}
@@ -212,7 +275,7 @@ const VendorTable = ({
       </div>
 
       {/* Cards below 1024px: one column on phones, two on tablets */}
-      <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className={`${showAlice ? 'xl:hidden' : 'lg:hidden'} grid grid-cols-1 sm:grid-cols-2 gap-2`}>
         {vendors.map((v) => {
           const meta = kycStatusMeta(v.kycStatus);
           const pending = isAwaitingFinance(v);
@@ -235,6 +298,9 @@ const VendorTable = ({
                 </div>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-gray-600">
+                {showAlice && (
+                  <div className="col-span-2 flex items-center gap-1"><span className="text-gray-400 flex-shrink-0">Alice:</span> <div className="flex-1 min-w-0"><AliceCell v={v} onSave={onSaveAlice} compact /></div></div>
+                )}
                 {showVendorCode && (
                   <div className="col-span-2"><span className="text-gray-400">Vendor Code:</span> <VendorCodeValue v={v} /></div>
                 )}

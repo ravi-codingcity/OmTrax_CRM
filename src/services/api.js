@@ -201,6 +201,8 @@ export const vendorAPI = {
   // Vendor Codes — Finance, admin and director only; the backend refuses everyone else with 403
   checkVendorCode: (code, vendorId) => api.get('/vendors/vendor-codes/check', { params: { code, vendor: vendorId } }),
   assignVendorCode: (id, code) => api.post(`/vendors/${id}/vendor-code`, { code }),
+  // Accounts Team only
+  setAlice: (id, alice) => api.put(`/vendors/${id}/alice`, { alice }),
   changeVendorCode: (id, code, reason) => api.put(`/vendors/${id}/vendor-code`, { code, reason }),
   // KYC documents. Cloudinary assets are authenticated, so the backend issues
   // short-lived signed view/download URLs after checking permissions.

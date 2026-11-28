@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useVendors } from '../../context/VendorContext';
+import { seesOnlyOwnKyc } from '../../config/departments';
 import useLiveRefresh from '../../hooks/useLiveRefresh';
 import MainLayout from '../../components/Layout/MainLayout';
 import PullToRefresh from '../../components/Common/PullToRefresh';
@@ -113,7 +114,7 @@ const OperationsDashboard = () => {
             <div>
               <h1 className="text-xl sm:text-2xl font-bold text-gray-800">Operations Dashboard</h1>
               <p className="text-gray-500 text-xs sm:text-sm mt-1">
-                Vendor KYC across the Operations Department.
+                {seesOnlyOwnKyc(user) ? 'Vendor KYC for the links you generated.' : 'Vendor KYC across the Operations Department.'}
               </p>
             </div>
             <button
