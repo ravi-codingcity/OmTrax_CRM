@@ -43,7 +43,7 @@ const VendorsPage = ({ department = 'purchase' }) => {
   // Vendor Codes are for Finance, admin and director only — the column and its
   // actions exist only for them (the API sends codes to nobody else)
   const mayVendorCode = canManageVendorCode(user);
-  // The Accounts Team's "Alice" column (Accounts Executive only)
+  // The Accounts Team's "Alice" column (Accounts Executive, Admin, Director)
   const mayAlice = canManageAlice(user);
 
   const [search, setSearch] = useState('');

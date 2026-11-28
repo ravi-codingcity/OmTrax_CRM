@@ -114,7 +114,7 @@ const VendorTable = ({
   // renders otherwise.
   showVendorCode = false,
   onVendorCode = null,
-  // Accounts Team only: the editable "Alice" column, first in the table. The
+  // Accounts Team, Admin and Director only: the editable "Alice" column, first in the table. The
   // page passes onSaveAlice only for such a user — nothing renders otherwise.
   onSaveAlice = null,
   emptyMessage = 'No vendors found',
@@ -184,7 +184,7 @@ const VendorTable = ({
           </colgroup>
           <thead>
             <tr>
-              {showAlice && <th className={headCls} title="Accounts Team reference — visible only to Accounts">Alice</th>}
+              {showAlice && <th className={headCls} title="Accounts Team reference — visible only to Accounts, Admin and Director">Alice</th>}
               <th className={headCls}>Vendor</th>
               {showVendorCode && <th className={headCls}>Vendor Code</th>}
               <th className={headCls}>Contact</th>
