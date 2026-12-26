@@ -1,11 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { jobAPI } from '../../services/api';
 import { num, fmtDate, fmtDateTime, mirStatusMeta, apiError } from '../../config/jobs';
-import { COST_SECTIONS, rupees } from '../../config/costSheet';
+import { sectionsFor, rupees, stageOf, STAGE_META, canEditAny, allocationTypeOf, allocationLabel } from '../../config/costSheet';
 import { exportCostSheetPdf } from '../../utils/pdfExport';
 import { Drawer, Row, ErrorNote } from '../Warehouse/WarehouseUI';
 
-const FIELD = { clientName: 'Client', origin: 'Origin', destination: 'Destination' };
+const FIELD = { clientName: 'Client', origin: 'Origin', destination: 'Destination', allocation: 'Allotted To' };
 
 const Stat = ({ label, value, tone = 'text-gray-800', bg = 'bg-gray-50' }) => (
   <div className={`${bg} rounded-lg py-1.5 px-1 text-center`}>
@@ -36,36 +36,51 @@ const SheetList = ({ title, sheets, onOpenMir }) => (
   </div>
 );
 
-// The job's Budgeted Cost Sheet: its three totals, open / edit, and the PDF.
-// Shown only to those the server lets see it (Co-ordination, Finance, Admin,
-// Director); editing only to those it lets edit.
+// The main action on the card, worded for what this user does next
+const openLabel = (access) => {
+  if (access.editRevenue) return 'Open / Edit Cost Sheet';
+  if (access.editActual) return 'Enter Actual Cost';
+  if (access.editEstimate) return 'Open / Edit Cost Sheet';
+  return 'View Cost Sheet';
+};
+
+// The job's Budgeted Cost Sheet: where it stands, its three totals, open /
+// edit, and the PDF. Shown only to those the server lets see it; `access` is
+// what the server says this user may do with it.
 const CostSheetCard = ({ job, sheet, access, onOpen }) => {
   const [pdfBusy, setPdfBusy] = useState('');
   const [error, setError] = useState('');
   const pdf = async (open) => {
     setPdfBusy(open ? 'view' : 'download');
     setError('');
-    try { await exportCostSheetPdf({ job, sheet, sections: COST_SECTIONS }, { open }); } catch (err) { console.error('Cost sheet PDF failed:', err); setError('Could not generate the PDF.'); }
+    try {
+      // Revenue goes into the PDF only for those allowed to see it (the
+      // server leaves it out of the sheet for everyone else anyway); only the
+      // lines that apply to the job's allocation are printed
+      await exportCostSheetPdf({ job, sheet, sections: sectionsFor(sheet, allocationTypeOf(job)), showRevenue: !!access.viewRevenue }, { open });
+    } catch (err) { console.error('Cost sheet PDF failed:', err); setError('Could not generate the PDF.'); }
     setPdfBusy('');
   };
   const btn = 'px-3 py-2 text-xs font-medium rounded-lg disabled:opacity-50';
+  const stage = STAGE_META[stageOf(sheet)];
   return (
     <section aria-label="Budgeted Cost Sheet" className="border border-rose-100 bg-rose-50/30 rounded-lg p-2.5 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-semibold text-gray-800">Budgeted Cost Sheet</h3>
-        {sheet && <span className="text-[10px] text-gray-500">{fmtDate(sheet.sheetDate)}{sheet.updatedByName ? ` · ${sheet.updatedByName}` : ''}</span>}
+        {sheet && <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${stage.badge}`} title={stage.hint}>{stage.label}</span>}
       </div>
       {sheet ? (
         <>
+          <p className="text-[10px] text-gray-500 -mt-1">{fmtDate(sheet.sheetDate)}{sheet.updatedByName ? ` · last saved by ${sheet.updatedByName}` : ''}</p>
           <div className="grid grid-cols-3 gap-1.5">
-            <Stat label="Total Cost" value={rupees(sheet.totalCost)} tone="text-blue-800" bg="bg-white" />
+            <Stat label="Total Estimated Cost" value={rupees(sheet.totalCost)} tone="text-blue-800" bg="bg-white" />
             <Stat label="Total Actual Cost" value={rupees(sheet.totalActualCost)} tone="text-amber-800" bg="bg-white" />
             <Stat label="Total Savings" value={rupees(sheet.totalSavings)} tone={sheet.totalSavings < 0 ? 'text-red-700' : 'text-green-700'} bg="bg-white" />
           </div>
           <ErrorNote>{error}</ErrorNote>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-            <button type="button" onClick={() => onOpen?.(job, sheet, access.edit)} className={`${btn} text-white bg-rose-600 hover:bg-rose-700`}>
-              {access.edit ? 'Open / Edit Cost Sheet' : 'Open Cost Sheet'}
+            <button type="button" onClick={() => onOpen?.(job, sheet, access)} className={`${btn} text-white bg-rose-600 hover:bg-rose-700`}>
+              {openLabel(access)}
             </button>
             <button type="button" onClick={() => pdf(false)} disabled={!!pdfBusy} className={`${btn} text-gray-700 bg-white border border-gray-200 hover:bg-gray-50`}>
               {pdfBusy === 'download' ? 'Preparing…' : 'Download PDF'}
@@ -74,12 +89,13 @@ const CostSheetCard = ({ job, sheet, access, onOpen }) => {
               {pdfBusy === 'view' ? 'Preparing…' : 'View / Print PDF'}
             </button>
           </div>
+          {!canEditAny(access) && <p className="text-[10px] text-gray-500">View only for your department.</p>}
         </>
       ) : (
         <div className="flex items-center justify-between gap-2">
           <p className="text-[11px] text-gray-500">No cost sheet for this job yet.</p>
-          {access.edit && (
-            <button type="button" onClick={() => onOpen?.(job, null, true)} className={`${btn} text-white bg-rose-600 hover:bg-rose-700`}>
+          {access.create && (
+            <button type="button" onClick={() => onOpen?.(job, null, access)} className={`${btn} text-white bg-rose-600 hover:bg-rose-700`}>
               + Create Budgeted Cost Sheet
             </button>
           )}
@@ -116,7 +132,7 @@ const JobDetailPanel = ({ jobId, onClose, onEdit, onOpenMir, onCostSheet, refres
       </Drawer>
     );
   }
-  const { job, summary, totals, dispatchSheets, returnSheets, confirmations, costSheet, costSheetAccess } = data;
+  const { job, summary = [], totals = {}, dispatchSheets = [], returnSheets = [], confirmations = [], costSheet, costSheetAccess, mirVisible = true } = data;
 
   return (
     <Drawer
@@ -135,13 +151,15 @@ const JobDetailPanel = ({ jobId, onClose, onEdit, onOpenMir, onCostSheet, refres
           <Row label="Client Name" value={job.clientName} />
           <Row label="Origin" value={job.origin} />
           <Row label="Destination" value={job.destination} />
+          <Row label="Allotted To" value={allocationLabel(job.allocation) || (job.canEdit ? 'Not set — choose it in Edit Job Profile' : 'Not set')} />
           <Row label="Job Start Date" value={fmtDate(job.startDate)} />
           <Row label="Created by" value={`${job.createdByName || '—'} · ${fmtDateTime(job.createdAt)}`} />
-          <Row label="Editable by Co-ordination until" value={fmtDate(job.editableUntil)} />
+          {mirVisible && <Row label="Editable by Co-ordination until" value={fmtDate(job.editableUntil)} />}
         </div>
 
         {costSheetAccess?.view && <CostSheetCard job={job} sheet={costSheet} access={costSheetAccess} onOpen={onCostSheet} />}
 
+        {mirVisible && (<>
         <div className="grid grid-cols-3 gap-1.5">
           <Stat label="Dispatched" value={num(totals.dispatched)} tone="text-blue-700" bg="bg-blue-50" />
           <Stat label="Returned (usable)" value={num(totals.returnedUsable)} tone="text-green-700" bg="bg-green-50" />
@@ -203,6 +221,8 @@ const JobDetailPanel = ({ jobId, onClose, onEdit, onOpenMir, onCostSheet, refres
             </ol>
           ) : <p className="text-[11px] text-gray-400">Nothing confirmed yet</p>}
         </div>
+
+        </>)}
 
         {(job.edits || []).length > 0 && (
           <div>

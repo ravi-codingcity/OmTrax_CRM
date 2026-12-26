@@ -43,7 +43,7 @@ const useMirStack = ({ allow = {}, onChanged } = {}) => {
           onClose={() => setJobId(null)}
           onEdit={allow.editJob ? (job) => setModal({ kind: 'job', data: job }) : undefined}
           onOpenMir={(s) => setMirId(s._id)}
-          onCostSheet={(job, sheet, canEdit) => setModal({ kind: 'costSheet', data: { job, sheet, canEdit } })}
+          onCostSheet={(job, sheet, access) => setModal({ kind: 'costSheet', data: { job, sheet, access } })}
         />
       )}
       {mirId && (
@@ -69,7 +69,7 @@ const useMirStack = ({ allow = {}, onChanged } = {}) => {
           onDone={(mir, message) => { changed(message); setMirId(mir._id); }} />
       )}
       {modal?.kind === 'costSheet' && (
-        <CostSheetModal job={modal.data.job} sheet={modal.data.sheet} canEdit={modal.data.canEdit} onClose={() => setModal(null)}
+        <CostSheetModal job={modal.data.job} sheet={modal.data.sheet} access={modal.data.access} onClose={() => setModal(null)}
           onSaved={(_, message) => changed(message)} />
       )}
       {modal?.kind === 'confirm' && (

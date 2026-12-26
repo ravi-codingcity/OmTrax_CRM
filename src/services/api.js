@@ -134,6 +134,7 @@ export const jobAPI = {
   create: (data) => api.post('/jobs', data),
   update: (id, data) => api.put(`/jobs/${id}`, data),
   checkNumber: (jobNumber) => api.get('/jobs/check-number', { params: { jobNumber } }),
+  allocationOptions: () => api.get('/jobs/allocation-options'),
   saveCostSheet: (id, data) => api.put(`/jobs/${id}/cost-sheet`, data),
 };
 

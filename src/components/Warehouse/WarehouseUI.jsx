@@ -20,7 +20,7 @@ export const Modal = ({ title, onClose, busy = false, children, wide = false, xl
       className={`bg-white rounded-xl shadow-2xl w-full ${xl ? 'max-w-5xl' : wide ? 'max-w-2xl' : 'max-w-md'} max-h-[92vh] overflow-y-auto`}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 sticky top-0 bg-white rounded-t-xl">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 sticky top-0 z-10 bg-white rounded-t-xl">
         <h2 className="text-base font-semibold text-gray-800">{title}</h2>
         <button onClick={() => !busy && onClose()} className="p-1 text-gray-400 hover:text-gray-600" aria-label="Close"><CloseIcon /></button>
       </div>

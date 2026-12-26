@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
 import { jobAPI } from '../../services/api';
 import { newRequestId, apiError, fmtDate, cleanJobNumber, jobNumberProblem, JOB_NUMBER_MAX } from '../../config/jobs';
-import { sheetToForm, formToPayload, costSheetProblem } from '../../config/costSheet';
+import { sheetToForm, formToPayload, costSheetProblem, submitProblem, newSheetAccess } from '../../config/costSheet';
+import { useAuth } from '../../context/AuthContext';
 import { Modal, ErrorNote, inputCls, labelCls } from '../Warehouse/WarehouseUI';
 import CostSheetForm from './CostSheetForm';
+import JobAllocationField from './JobAllocationField';
+import { useAllocationOptions, allocationToForm, allocationProblem, allocationPayload, allocationOfForm } from './jobAllocation';
 
 // Is this Job Number free? Asked of the server as Co-ordination types; the
 // answer is kept with the number it was for, so a stale reply never shows.
@@ -24,15 +27,26 @@ const useNumberCheck = (value, enabled) => {
 
 // Create a Job Profile, or edit one. Co-ordination types the Job Number when
 // creating; it must be unique (any letter case) and never changes afterwards.
+// Every job is allotted to a Branch or a Vendor (required — on an older job,
+// the first time it is edited); that decides the cost sheet's lines.
 // The Job Start Date is the server's date. When creating, the job's Budgeted
 // Cost Sheet can be filled in on the same form (optional — it can also be
-// added later from the job); both are saved in one request.
+// added later from the job); both are saved in one request. Co-ordination
+// enters the Estimated Cost there and may submit it to Operations at once.
 const JobFormModal = ({ job = null, onClose, onSaved }) => {
   const editing = !!job;
+  const { user } = useAuth();
+  const sheetAccess = newSheetAccess(user);
+  const [submitNow, setSubmitNow] = useState(false);
   const [requestId] = useState(newRequestId);
   const [form, setForm] = useState({
     jobNumber: '', clientName: job?.clientName || '', origin: job?.origin || '', destination: job?.destination || '',
   });
+  const [allocation, setAllocation] = useState(() => allocationToForm(job?.allocation));
+  const [allocationError, setAllocationError] = useState('');
+  const allocationOptions = useAllocationOptions();
+  const allocationType = allocation.type || null;
+  const changeAllocation = (next) => { setAllocation(next); setAllocationError(''); };
   const [touched, setTouched] = useState(false);
   const [withSheet, setWithSheet] = useState(false);
   const [sheet, setSheet] = useState(() => sheetToForm(null, {}));
@@ -61,19 +75,31 @@ const JobFormModal = ({ job = null, onClose, onSaved }) => {
     for (const [k, label] of [['clientName', 'Client Name'], ['origin', 'Origin'], ['destination', 'Destination']]) {
       if (!form[k].trim()) return setError(`${label} is required`);
     }
-    const sheetProblem = !editing && withSheet ? costSheetProblem(sheet) : '';
+    const allotProblem = allocationProblem(allocation);
+    if (allotProblem) {
+      setAllocationError(allotProblem);
+      return setError(allotProblem);
+    }
+    const sheetProblem = !editing && withSheet
+      ? costSheetProblem(sheet, sheetAccess, allocationType) || (submitNow ? submitProblem(sheet, 'estimate', allocationType) : '')
+      : '';
     if (sheetProblem) return setError(`Budgeted Cost Sheet — ${sheetProblem}`);
     setBusy(true);
     setError('');
     try {
       const { jobNumber, ...fields } = form;
+      const allotment = allocationPayload(allocation);
       const res = editing
-        ? await jobAPI.update(job._id, fields)
-        : await jobAPI.create({ ...fields, jobNumber: cleanJobNumber(jobNumber), requestId, ...(withSheet ? { costSheet: formToPayload(sheet) } : {}) });
+        ? await jobAPI.update(job._id, { ...fields, allocation: allotment })
+        : await jobAPI.create({
+          ...fields, allocation: allotment, jobNumber: cleanJobNumber(jobNumber), requestId,
+          ...(withSheet ? { costSheet: { ...formToPayload(sheet, sheetAccess, allocationType), ...(submitNow ? { submit: 'estimate' } : {}) } } : {}),
+        });
       onSaved(res.data.data, res.data.message);
     } catch (err) {
       const message = apiError(err, 'Could not save the job.');
       if (err?.response?.data?.field === 'jobNumber') setNumberError(message);
+      if (err?.response?.data?.field === 'allocation') setAllocationError(message);
       setError(message);
       setBusy(false);
     }
@@ -124,6 +150,7 @@ const JobFormModal = ({ job = null, onClose, onSaved }) => {
             <input id="job-dest" value={form.destination} maxLength={150} onChange={(e) => setPlace('destination', 'destinationFloor', e.target.value)} className={inputCls} placeholder="Where materials go" />
           </div>
         </div>
+        <JobAllocationField value={allocation} onChange={changeAllocation} options={allocationOptions} error={allocationError} />
         {!editing && (
           <div className="border border-rose-100 rounded-lg">
             <button type="button" onClick={() => setWithSheet((w) => !w)} aria-expanded={withSheet}
@@ -131,11 +158,26 @@ const JobFormModal = ({ job = null, onClose, onSaved }) => {
               <span>{withSheet ? 'Budgeted Cost Sheet' : '+ Fill in the Budgeted Cost Sheet now'}</span>
               <span className="text-xs font-normal text-gray-500">{withSheet ? 'Remove' : 'optional — can be added later'}</span>
             </button>
-            {withSheet && (
-              <div className="px-3 pb-3 pt-1">
-                <CostSheetForm form={sheet} setForm={setSheet} disabled={busy}
-                  job={{ jobNumber: cleanJobNumber(form.jobNumber), clientName: form.clientName.trim() }} />
-              </div>
+            {withSheet && !allocationType && (
+              <p className="mx-3 mb-3 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-md px-2.5 py-2" data-testid="cs-needs-allocation">
+                Choose who this job is allotted to (above) first — a Vendor job&apos;s cost sheet has only the Outsource Vendor Cost and Insurance Premium, a Branch job&apos;s has every line.
+              </p>
+            )}
+            {withSheet && allocationType && (
+              <fieldset disabled={busy} className="min-w-0 border-0 m-0 px-3 pb-3 pt-1 space-y-3 bg-gray-50/60 rounded-b-lg">
+                <CostSheetForm form={sheet} setForm={setSheet} access={sheetAccess}
+                  job={{
+                    jobNumber: cleanJobNumber(form.jobNumber), clientName: form.clientName.trim(), origin: form.origin.trim(), destination: form.destination.trim(),
+                    allocation: allocationOfForm(allocation),
+                  }} />
+                <label className="flex items-start gap-2 bg-white border border-gray-200 rounded-lg px-3 py-2.5 text-sm text-gray-800 cursor-pointer">
+                  <input type="checkbox" checked={submitNow} onChange={(e) => setSubmitNow(e.target.checked)} className="mt-0.5 h-4 w-4 accent-rose-600" />
+                  <span>
+                    <span className="font-medium">Submit the Estimated Cost to Operations now</span>
+                    <span className="block text-xs text-gray-500">Leave unticked to save it as a draft and submit later from the job. Once submitted, Co-ordination can no longer change it.</span>
+                  </span>
+                </label>
+              </fieldset>
             )}
           </div>
         )}

@@ -335,6 +335,16 @@ function App() {
                   </ProtectedRoute>
                 }
               />
+              {/* The Budgeted Cost Sheets Co-ordination has submitted to
+                  Operations, for the Actual Cost (the backend lists only those) */}
+              <Route
+                path="/operations/jobs"
+                element={
+                  <ProtectedRoute requiredDepartment="operations">
+                    <JobsPage />
+                  </ProtectedRoute>
+                }
+              />
 
               {/* Director Department — visible only to Admin and Director.
                   ProtectedRoute's requiredRole="admin" resolves true for both,

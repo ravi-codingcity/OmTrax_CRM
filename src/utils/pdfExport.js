@@ -986,20 +986,56 @@ export const exportMirPdf = async (mir, { open = false } = {}) => {
 
 const CS_ROSE = [190, 18, 60];      // rose-700, the Co-ordination colour (and the pink printed form)
 const CS_TINT = [255, 241, 242];    // rose-50 — section rows
-const CS_BOTTOM = 272;
+const CS_BOTTOM = 278;      // last line content may reach — the footer rule is at 283
 const csAmount = (n) => (n === null || n === undefined || n === ''
   ? '' : Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
+// The Revenue box of a cost sheet; returns where the next block starts
+const drawCsRevenue = (doc, sheet, y, ensure) => {
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  const details = sheet.revenueDetails ? doc.splitTextToSize(pdfText(sheet.revenueDetails), 174) : [];
+  const revH = details.length ? 9 + details.length * 3.6 : 9;
+  y = ensure(revH);
+  doc.setDrawColor(209, 213, 219);
+  doc.roundedRect(14, y, 182, revH, 1.5, 1.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...INK);
+  doc.text('Revenue :', 18, y + 5.8);
+  doc.text(sheet.revenueAmount === null || sheet.revenueAmount === undefined ? '-' : money(sheet.revenueAmount), 40, y + 5.8);
+  if (details.length) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text(details, 18, y + 10.5);
+  }
+  return y + revH + 3.5;
+};
+
+// Who the job is allotted to, as the Job Profile records it
+const csAllotted = (a) => {
+  if (a?.type === 'branch') return `Branch - ${pdfText(a.branchName) || '-'}`;
+  if (a?.type === 'vendor') return `Vendor - ${pdfText(a.vendorName) || '-'}`;
+  return '-';
+};
+
+const CS_STAGE = { estimate: 'With Co-ordination (Estimated Cost)', actual: 'With Operations (Actual Cost)', completed: 'Completed' };
+const csSubmitted = (what, name, at) => (at ? `${what} submitted by ${pdfText(name) || '-'} on ${fmtDate(at)}` : `${what}: not submitted yet`);
+
 /**
  * Lay out a job's Budgeted Cost Sheet on A4, following the printed OM TRAX
- * form: job details, sections (A)–(H) with Cost and Actual Cost, totals,
- * Revenue and the Sales / Operations / Accounts / Director signatures.
+ * form: job details, the cost sections with Estimated Cost and Actual Cost,
+ * totals, Revenue (only when `showRevenue`) and the Sales / Operations /
+ * Accounts / Director signatures. Only the sections passed are printed —
+ * sectionsFor(sheet, allocation type) leaves out the lines a Vendor job does
+ * not have — and a section heading (e.g. Branch Cost) carries no amount.
  *
- * @param {{ job: Object, sheet: Object, sections: Array }} data the job, its saved
- *   sheet (as the API returns it) and the section list from config/costSheet
+ * @param {{ job: Object, sheet: Object, sections: Array, showRevenue: boolean }} data
+ *   the job, its saved sheet (as the API returns it), the sheet's sections
+ *   (config/costSheet sectionsFor) and whether this user may see Revenue
  * @param {{ jsPDF: Function, autoTable: Function }} libs
  */
-export const buildCostSheetPdf = ({ job, sheet, sections }, { jsPDF, autoTable }) => {
+export const buildCostSheetPdf = ({ job, sheet, sections, showRevenue = false }, { jsPDF, autoTable }) => {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const jobNo = pdfText(job.jobNumber);
   drawHeader(doc, { title: 'BUDGETED COST SHEET', reference: `Job ${jobNo}`.slice(0, 60), date: sheet.sheetDate, accent: CS_ROSE });
@@ -1033,9 +1069,10 @@ export const buildCostSheetPdf = ({ job, sheet, sections }, { jsPDF, autoTable }
     ['Quotation No.', v(sheet.quotationNumber)],
     ['Origin with Floor', v(sheet.originFloor)],
     ['Destination with Floor', v(sheet.destinationFloor)],
-    ['Lift Availability', lift],
-    ['Lift (OMT / Outsource)', liftBy],
+    ['Lift (Available / By)', `${lift} / ${liftBy}`],
     ['Outsource Vendor Name', v(sheet.outsourceVendorName)],
+    ['Allotted To', csAllotted(job.allocation)],
+    ['Status', CS_STAGE[sheet.stage] || CS_STAGE.estimate],
   ] });
   let y = Math.max(left, right) + 5;
 
@@ -1052,35 +1089,43 @@ export const buildCostSheetPdf = ({ job, sheet, sections }, { jsPDF, autoTable }
     body.push([`(${s.key}) ${s.title}`, '', s.measure || '', '', ''].map((content, i) => ({ content, styles: { ...sectionRow, ...(i === 2 ? { halign: 'center', fontSize: 7.5 } : {}) } })));
     s.lines.forEach((def, i) => {
       const l = lines.get(def.key) || {};
-      body.push([`   (${String.fromCharCode(97 + i)}) ${def.label}`, pdfText(l.details), s.measure ? pdfText(l.measure) : '', csAmount(l.cost), csAmount(l.actualCost)]);
+      body.push([`   (${def.letter || String.fromCharCode(97 + i)}) ${def.label}${def.retired ? ' (no longer used)' : ''}`, pdfText(l.details), s.measure ? pdfText(l.measure) : '', csAmount(l.cost), csAmount(l.actualCost)]);
     });
   });
   body.push(['TOTAL', '', '', csAmount(sheet.totalCost || 0), csAmount(sheet.totalActualCost || 0)]
     .map((content) => ({ content, styles: { fontStyle: 'bold', fillColor: [243, 244, 246] } })));
   autoTable(doc, {
     startY: y,
-    head: [['Particulars', 'Details', '', 'Cost (Rs.)', 'Actual Cost (Rs.)']],
+    head: [['Particulars', 'Details', '', 'Estimated Cost (Rs.)', 'Actual Cost (Rs.)']],
     body,
     theme: 'grid',
     showHead: 'everyPage',
+    rowPageBreak: 'avoid', // a wrapped line moves to the next page whole
     margin: { left: 14, right: 14, bottom: 297 - CS_BOTTOM },
     // Compact rows so a whole sheet — table, totals, Revenue, signatures —
     // fits one A4 page, as the printed form does; longer text still wraps
-    styles: { font: 'helvetica', fontSize: 7, cellPadding: { top: 0.75, bottom: 0.75, left: 1.4, right: 1.4 }, textColor: INK, lineColor: [209, 213, 219], lineWidth: 0.15, valign: 'middle', overflow: 'linebreak' },
+    styles: { font: 'helvetica', fontSize: 7, cellPadding: { top: 0.35, bottom: 0.35, left: 1.4, right: 1.4 }, textColor: INK, lineColor: [209, 213, 219], lineWidth: 0.15, valign: 'middle', overflow: 'linebreak' },
     headStyles: { fillColor: CS_ROSE, textColor: 255, fontStyle: 'bold', halign: 'center', fontSize: 7.5, cellPadding: 1.1 },
     columnStyles: {
-      0: { cellWidth: 79 }, 1: { cellWidth: 41 }, 2: { cellWidth: 20, halign: 'center' },
-      3: { cellWidth: 21, halign: 'right' }, 4: { cellWidth: 21, halign: 'right' },
+      0: { cellWidth: 74 }, 1: { cellWidth: 40 }, 2: { cellWidth: 20, halign: 'center' },
+      3: { cellWidth: 24, halign: 'right' }, 4: { cellWidth: 24, halign: 'right' },
+    },
+    // Estimated Cost (Co-ordination) and Actual Cost (Operations) tinted
+    // apart, as on screen
+    didParseCell: (d) => {
+      if (d.section === 'head' && d.column.index === 3) d.cell.styles.fillColor = [30, 64, 175];
+      if (d.section === 'head' && d.column.index === 4) d.cell.styles.fillColor = [180, 83, 9];
     },
   });
   y = doc.lastAutoTable.finalY + 3.5;
-  const ensure = (h) => { if (y + h > CS_BOTTOM) { doc.addPage(); y = 20; } };
+  // Start a new page when the next block would not fit; returns where it goes
+  const ensure = (h) => { if (y + h > CS_BOTTOM) { doc.addPage(); y = 20; } return y; };
 
-  // Totals — the three figures that matter, large
-  ensure(13);
+  // Totals — the three figures that matter, large — with who submitted each stage
+  ensure(21);
   const savings = Number(sheet.totalSavings || 0);
   [
-    ['Total Cost', money(sheet.totalCost), [239, 246, 255], [30, 64, 175]],
+    ['Total Estimated Cost', money(sheet.totalCost), [239, 246, 255], [30, 64, 175]],
     ['Total Actual Cost', money(sheet.totalActualCost), [255, 251, 235], [146, 64, 14]],
     ['Total Savings Amount', money(savings), savings < 0 ? [254, 242, 242] : [240, 253, 244], savings < 0 ? [185, 28, 28] : [21, 128, 61]],
   ].forEach(([label, value, fill, ink], i) => {
@@ -1091,40 +1136,35 @@ export const buildCostSheetPdf = ({ job, sheet, sections }, { jsPDF, autoTable }
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(...MUTED);
-    doc.text(label + (i === 2 ? '  (Cost - Actual)' : ''), x + 3, y + 4.5);
+    doc.text(label, x + 3, y + 4.5);
+    if (i === 2) {
+      doc.setFontSize(6.5);
+      doc.text('(Estimated - Actual)', x + 56.33, y + 4.5, { align: 'right' });
+    }
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11.5);
     doc.setTextColor(...ink);
     doc.text(value, x + 3, y + 10.5);
   });
-  y += 16;
+  y += 17;
 
-  // Revenue (wrapped at the size it is drawn at)
+  // Who submitted each stage, and when
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  const details = sheet.revenueDetails ? doc.splitTextToSize(pdfText(sheet.revenueDetails), 174) : [];
-  const revH = details.length ? 9 + details.length * 3.6 : 9;
-  ensure(revH);
-  doc.setDrawColor(209, 213, 219);
-  doc.roundedRect(14, y, 182, revH, 1.5, 1.5);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(...INK);
-  doc.text('Revenue :', 18, y + 5.8);
-  doc.text(sheet.revenueAmount === null || sheet.revenueAmount === undefined ? '-' : money(sheet.revenueAmount), 40, y + 5.8);
-  if (details.length) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.text(details, 18, y + 10.5);
-  }
-  y += revH + 3.5;
+  doc.setFontSize(7);
+  doc.setTextColor(...MUTED);
+  doc.text(`${csSubmitted('Estimated Cost', sheet.estimateSubmittedByName, sheet.estimateSubmittedAt)}   |   ${csSubmitted('Actual Cost', sheet.actualSubmittedByName, sheet.actualSubmittedAt)}`, 14, y);
+  y += 3.5;
+
+  // Revenue (wrapped at the size it is drawn at) — only for those allowed
+  // to see it; the server does not send it to anyone else
+  if (showRevenue) y = drawCsRevenue(doc, sheet, y, ensure);
 
   // Signatures
-  ensure(17);
+  ensure(15);
   ['Sales', 'Operations', 'Accounts', 'Director'].forEach((label, i) => {
     const x = 14 + i * 46;
     doc.setDrawColor(209, 213, 219);
-    doc.roundedRect(x, y, 42, 17, 1.5, 1.5);
+    doc.roundedRect(x, y, 42, 15, 1.5, 1.5);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(...INK);
@@ -1132,8 +1172,8 @@ export const buildCostSheetPdf = ({ job, sheet, sections }, { jsPDF, autoTable }
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(...MUTED);
-    doc.line(x + 3, y + 12, x + 39, y + 12);
-    doc.text('Sign', x + 3, y + 15.3);
+    doc.line(x + 3, y + 10.5, x + 39, y + 10.5);
+    doc.text('Sign', x + 3, y + 13.6);
   });
 
   doc.setFont('helvetica', 'normal');

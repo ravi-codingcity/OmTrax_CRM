@@ -332,6 +332,23 @@ const Header = () => {
       );
     }
 
+    // Budgeted Cost Sheet stages (Co-ordination -> Operations)
+    if (notification.type?.startsWith('cost_sheet_')) {
+      const meta = notification.type === 'cost_sheet_completed'
+        ? { label: '✅ Cost Sheet — Actual Cost Submitted', color: 'text-green-600' }
+        : { label: '🧮 Cost Sheet — Enter Actual Cost', color: 'text-amber-600' };
+      return (
+        <>
+          <p className="text-sm text-gray-800">
+            <span className={`font-semibold ${meta.color}`}>{meta.label}</span>
+            {getSalesPersonName() !== 'Unknown' && <><span className="text-gray-600"> · </span><span className="font-medium">{getSalesPersonName()}</span></>}
+          </p>
+          <p className="text-xs text-gray-500 mt-1 truncate">{notification.companyName}</p>
+          {notification.remark && <p className="text-xs text-gray-500 mt-0.5 truncate">{notification.remark}</p>}
+        </>
+      );
+    }
+
     // Purchase location-tracking notifications
     if (notification.type?.startsWith('purchase_')) {
       const meta = {
@@ -453,6 +470,7 @@ const Header = () => {
   const operationsLinks = [
     { to: '/operations/dashboard', label: 'Dashboard', icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6' },
     { to: '/operations/vendors', label: 'Vendors', icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' },
+    { to: '/operations/jobs', label: 'Cost Sheets', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01' },
   ];
 
   // Director Department — approvals and purchase-order oversight.
