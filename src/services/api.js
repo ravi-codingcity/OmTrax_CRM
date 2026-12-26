@@ -125,6 +125,29 @@ export const warehouseAPI = {
   adjust: (data) => api.post('/warehouse/adjustments', data),
 };
 
+// ==================== JOB PROFILES & MIR SHEETS ====================
+// Job Profiles (Co-ordination) and Job-based MIR sheets (the Warehouse raises
+// them, dispatches and receives returns)
+export const jobAPI = {
+  getAll: (params = {}) => api.get('/jobs', { params }),
+  getById: (id) => api.get(`/jobs/${id}`),
+  create: (data) => api.post('/jobs', data),
+  update: (id, data) => api.put(`/jobs/${id}`, data),
+  checkNumber: (jobNumber) => api.get('/jobs/check-number', { params: { jobNumber } }),
+  saveCostSheet: (id, data) => api.put(`/jobs/${id}/cost-sheet`, data),
+};
+
+export const mirAPI = {
+  getAll: (params = {}) => api.get('/mir', { params }),
+  getById: (id) => api.get(`/mir/${id}`),
+  availability: (params) => api.get('/mir/availability', { params }),
+  masters: () => api.get('/mir/masters'),
+  createDispatch: (data) => api.post('/mir/dispatch', data),
+  createReturn: (data) => api.post('/mir/return', data),
+  confirmDispatch: (id, data) => api.post(`/mir/${id}/confirm-dispatch`, data),
+  confirmReturn: (id, data) => api.post(`/mir/${id}/confirm-return`, data),
+};
+
 // ==================== RECRUITMENT (HR) APIs ====================
 export const recruitmentAPI = {
   getAll: (params = {}) => api.get('/recruitment', { params }),
@@ -201,7 +224,7 @@ export const vendorAPI = {
   // Vendor Codes — Finance, admin and director only; the backend refuses everyone else with 403
   checkVendorCode: (code, vendorId) => api.get('/vendors/vendor-codes/check', { params: { code, vendor: vendorId } }),
   assignVendorCode: (id, code) => api.post(`/vendors/${id}/vendor-code`, { code }),
-  // Accounts Team, Admin and Director only
+  // Finance department, Admin and Director only
   setAlice: (id, alice) => api.put(`/vendors/${id}/alice`, { alice }),
   changeVendorCode: (id, code, reason) => api.put(`/vendors/${id}/vendor-code`, { code, reason }),
   // KYC documents. Cloudinary assets are authenticated, so the backend issues

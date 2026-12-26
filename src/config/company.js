@@ -8,6 +8,8 @@
 export const COMPANY = {
   // Used in the signature block: "For OM TRAX PACKAGING SOLUTIONS LIMITED"
   legalName: 'OM TRAX PACKAGING SOLUTIONS LIMITED',
+  // Corporate Identity Number, as printed on the company's own forms
+  cin: 'U72300DL2007PLC167631',
   // Used in the Bill To / Ship To cells
   displayName: 'Om Trax Packaging Solutions Ltd.',
   billing: {

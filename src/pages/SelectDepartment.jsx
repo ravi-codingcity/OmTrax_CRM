@@ -36,6 +36,11 @@ const colorClasses = {
     icon: 'bg-cyan-100 text-cyan-600',
     btn: 'bg-cyan-600 hover:bg-cyan-700',
   },
+  rose: {
+    ring: 'hover:border-rose-500 hover:shadow-rose-100',
+    icon: 'bg-rose-100 text-rose-600',
+    btn: 'bg-rose-600 hover:bg-rose-700',
+  },
   indigo: {
     ring: 'hover:border-indigo-500 hover:shadow-indigo-100',
     icon: 'bg-indigo-100 text-indigo-600',

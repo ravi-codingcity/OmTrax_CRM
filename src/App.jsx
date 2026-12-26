@@ -39,6 +39,8 @@ import WarehouseDispatches from './pages/warehouse/WarehouseDispatches';
 import WarehouseReturns from './pages/warehouse/WarehouseReturns';
 import WarehouseMovements from './pages/warehouse/WarehouseMovements';
 import VendorsPage from './pages/shared/VendorsPage';
+import JobsPage from './pages/jobs/JobsPage';
+import WarehouseMir from './pages/warehouse/WarehouseMir';
 import FinanceDashboard from './pages/finance/FinanceDashboard';
 import OperationsDashboard from './pages/operations/OperationsDashboard';
 import DirectorDashboard from './pages/director/DirectorDashboard';
@@ -245,6 +247,38 @@ function App() {
                 }
               />
 
+              {/* Purchase views Job Profiles (read-only). MIR Management moved
+                  to the Warehouse; the old address leads to the job list. */}
+              <Route
+                path="/purchase/jobs"
+                element={
+                  <ProtectedRoute requiredDepartment="purchase">
+                    <JobsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="/purchase/mir" element={<Navigate to="/purchase/jobs" replace />} />
+
+              {/* Co-ordination Department — Job Profiles (Job Numbers). The same
+                  page is Purchase's and Finance's read-only job lookup; the
+                  backend decides who may create or edit. */}
+              <Route
+                path="/coordination/jobs"
+                element={
+                  <ProtectedRoute requiredDepartment="coordination">
+                    <JobsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/finance/jobs"
+                element={
+                  <ProtectedRoute requiredDepartment="finance">
+                    <JobsPage />
+                  </ProtectedRoute>
+                }
+              />
+
               {/* Warehouse Department — all stock: incoming deliveries, stock by
                   location, dispatches, returns and the movement history.
                   Warehouse department users + Admin / Director. */}
@@ -255,6 +289,7 @@ function App() {
                 ['dispatches', <WarehouseDispatches />],
                 ['returns', <WarehouseReturns />],
                 ['movements', <WarehouseMovements />],
+                ['mir', <WarehouseMir />],
               ].map(([path, page]) => (
                 <Route
                   key={path}

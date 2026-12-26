@@ -38,10 +38,10 @@ export const canReviewKyc = (user) => isCrmAdmin(user) || isFinanceUser(user);
 export const canManageVendorCode = (user) => isCrmAdmin(user) || isFinanceUser(user);
 
 // "Alice" — the Accounts Team's internal Tally / accounting reference. Seen and
-// edited by the Accounts Team (Accounts Executive), Admin and Director only;
-// mirrors canManageAlice in the backend, which also keeps it out of every other
-// user's API responses.
-export const canManageAlice = (user) => user?.role === 'accounts_executive' || isCrmAdmin(user);
+// edited by the whole Finance department (Finance Manager, Accounts Executive),
+// Admin and Director only; mirrors canManageAlice in the backend, which also
+// keeps it out of every other user's API responses.
+export const canManageAlice = (user) => isFinanceUser(user) || isCrmAdmin(user);
 export const ALICE_MAX_LENGTH = 100;
 
 // How codes are compared, mirroring the backend: spaces at the ends dropped,

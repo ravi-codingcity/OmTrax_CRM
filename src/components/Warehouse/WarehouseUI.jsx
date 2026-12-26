@@ -11,12 +11,13 @@ const CloseIcon = () => (
 );
 
 // Centred dialog
-export const Modal = ({ title, onClose, busy = false, children, wide = false }) => (
+// `wide` for forms with a table, `xl` for a full sheet (the Budgeted Cost Sheet)
+export const Modal = ({ title, onClose, busy = false, children, wide = false, xl = false }) => (
   <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" onClick={() => !busy && onClose()}>
     <div
       role="dialog"
       aria-label={title}
-      className={`bg-white rounded-xl shadow-2xl w-full ${wide ? 'max-w-2xl' : 'max-w-md'} max-h-[92vh] overflow-y-auto`}
+      className={`bg-white rounded-xl shadow-2xl w-full ${xl ? 'max-w-5xl' : wide ? 'max-w-2xl' : 'max-w-md'} max-h-[92vh] overflow-y-auto`}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 sticky top-0 bg-white rounded-t-xl">

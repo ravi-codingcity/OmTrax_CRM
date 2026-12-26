@@ -59,7 +59,10 @@ const drawHeader = (doc, { title, reference, date, accent }) => {
 };
 
 /** Two-column key/value block used for vendor and terms panels. */
-const drawPanel = (doc, { x, y, w, heading, rows }) => {
+// `wrap` (MIR sheets only): long values continue on further lines and the
+// panel grows to fit, instead of one line that could run into its label.
+const drawPanel = (doc, { x, y, w, heading, rows, wrap = false }) => {
+  if (wrap) return drawWrappedPanel(doc, { x, y, w, heading, rows });
   doc.setFillColor(249, 250, 251);
   doc.setDrawColor(229, 231, 235);
   const h = 8 + rows.length * 5.2;
@@ -81,6 +84,37 @@ const drawPanel = (doc, { x, y, w, heading, rows }) => {
     doc.text(String(value ?? '—'), x + w - 3, ly, { align: 'right' });
   });
 
+  return y + h;
+};
+
+const drawWrappedPanel = (doc, { x, y, w, heading, rows }) => {
+  const LINE = 3.8;
+  doc.setFontSize(8.5);
+  const laid = rows.map(([label, value]) => {
+    doc.setFont('helvetica', 'normal');
+    const room = Math.max(24, w - 9 - doc.getTextWidth(String(label)));
+    doc.setFont('helvetica', 'bold');
+    return { label: String(label), lines: doc.splitTextToSize(String(value ?? '-'), room) };
+  });
+  const h = 8 + laid.reduce((sum, r) => sum + 5.2 + (r.lines.length - 1) * LINE, 0);
+  doc.setFillColor(249, 250, 251);
+  doc.setDrawColor(229, 231, 235);
+  doc.roundedRect(x, y, w, h, 1.5, 1.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED);
+  doc.text(heading.toUpperCase(), x + 3, y + 5);
+  doc.setFontSize(8.5);
+  let ly = y + 10.5;
+  laid.forEach(({ label, lines }) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...MUTED);
+    doc.text(label, x + 3, ly);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(...INK);
+    lines.forEach((line, k) => doc.text(line, x + w - 3, ly + k * LINE, { align: 'right' }));
+    ly += 5.2 + (lines.length - 1) * LINE;
+  });
   return y + h;
 };
 
@@ -765,4 +799,364 @@ export const exportRateComparisonPdf = async (rc) => {
   const libs = await loadPdf();
   const doc = buildRateComparisonPdf(rc, libs);
   doc.save(`${String(rc.comparisonNumber || 'RateComparison').replace(/[\\/]/g, '-')}.pdf`);
+};
+
+// ---------------------------------------------------------------------------
+// MIR sheets (Dispatch / Return)
+// ---------------------------------------------------------------------------
+
+const MIR_BLUE = [29, 78, 216];   // blue-700 — Dispatch
+const MIR_VIOLET = [109, 40, 217]; // violet-700 — Return
+const MIR_BOTTOM = 270;            // content stops here, clear of the footer
+
+const qtyText = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+const pdfText = (s) => String(s ?? '').replace(/[^\x20-\x7E\u00A0-\u00FF]/g, (c) => ({ '\u2013': '-', '\u2014': '-', '\u00D7': 'x', '\u2019': "'", '\u2018': "'", '\u201C': '"', '\u201D': '"' }[c] || ''));
+
+/**
+ * Lay out a Dispatch or Return MIR sheet on A4 and return the jsPDF document.
+ * Long sheets continue onto further pages with the table header repeated.
+ *
+ * @param {Object} mir the sheet, with `job` populated (as GET /api/mir/:id returns it)
+ * @param {{ jsPDF: Function, autoTable: Function }} libs
+ */
+export const buildMirPdf = (mir, { jsPDF, autoTable }) => {
+  const isReturn = mir.type === 'return';
+  const accent = isReturn ? MIR_VIOLET : MIR_BLUE;
+  const job = mir.job || {};
+  const jobNo = pdfText(mir.jobNumber);
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+
+  drawHeader(doc, { title: isReturn ? 'RETURN MIR' : 'DISPATCH MIR', reference: mir.mirNumber, date: mir.createdAt, accent });
+
+  // Company identity
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(...INK);
+  doc.text(COMPANY.legalName, 14, 33);
+  const nameWidth = doc.getTextWidth(COMPANY.legalName);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED);
+  doc.text(COMPANY.billing.address, 14, 37.5);
+  // Job Numbers are typed by Co-ordination and may be long: name it here only
+  // when it fits beside the company name (the Job Profile panel always has it)
+  const sheetKind = `Material ${isReturn ? 'Return' : 'Issue'} Sheet`;
+  const subtitle = `${sheetKind} against Job Number ${jobNo}`;
+  doc.text(doc.getTextWidth(subtitle) <= 182 - nameWidth - 6 ? subtitle : sheetKind, 196, 33, { align: 'right' });
+
+  // Job and sheet panels
+  const top = 42;
+  const left = drawPanel(doc, { x: 14, y: top, w: 89, heading: 'Job Profile', wrap: true, rows: [
+    ['Job Number', jobNo],
+    ['Client', pdfText(job.clientName)],
+    ['Origin', pdfText(job.origin)],
+    ['Destination', pdfText(job.destination)],
+    ['Job Start Date', fmtDate(job.startDate)],
+  ] });
+  const right = drawPanel(doc, { x: 107, y: top, w: 89, heading: isReturn ? 'Return Sheet' : 'Dispatch Sheet', wrap: true, rows: [
+    [isReturn ? 'Return MIR No.' : 'MIR No.', mir.mirNumber],
+    ...(isReturn ? [['Against Dispatch MIR', mir.dispatchMirNumber || '-']] : []),
+    [isReturn ? 'Return Date' : 'MIR Date', fmtDate(mir.createdAt)],
+    ['Prepared By', pdfText(mir.createdByName) || '-'],
+    ['Status', ({ pending: 'Pending', partially_dispatched: 'Partly Dispatched', dispatched: 'Dispatched', partially_confirmed: 'Partly Confirmed', confirmed: 'Confirmed' })[mir.status] || mir.status],
+  ] });
+  let y = Math.max(left, right) + 6;
+
+  // Materials
+  const head = isReturn
+    ? ['#', 'Material', 'Location', 'Unit', 'Dispatched', 'Prev.\nReturned', 'Return\nQty', 'Received\n(Usable)', 'Damaged', 'Missing']
+    : ['#', 'Material', 'Location', 'Unit', 'Requested', 'Dispatched', 'Pending'];
+  const body = mir.items.map((i, n) => (isReturn
+    ? [n + 1, pdfText(i.itemName), pdfText(i.locationName), i.unit || '-', qtyText(i.dispatchedSnapshot), qtyText(i.previouslyReturned), qtyText(i.returnQuantity),
+      i.status === 'confirmed' ? qtyText(i.usableQuantity) : '-', i.status === 'confirmed' ? qtyText(i.damagedQuantity) : '-', i.status === 'confirmed' ? qtyText(i.missingQuantity) : '-']
+    : [n + 1, pdfText(i.itemName) + (i.remarks ? `\n${pdfText(i.remarks)}` : ''), pdfText(i.locationName), i.unit || '-', qtyText(i.requestedQuantity), qtyText(i.dispatchedQuantity),
+      qtyText(Math.max(0, (i.requestedQuantity || 0) - (i.dispatchedQuantity || 0)))]));
+  const widths = isReturn ? [8, 37, 24, 12, 18, 17, 15, 17, 18, 16] : [8, 62, 32, 18, 21, 21, 20];
+  autoTable(doc, {
+    startY: y,
+    head: [head],
+    body,
+    theme: 'grid',
+    showHead: 'everyPage',
+    margin: { left: 14, right: 14, bottom: 297 - MIR_BOTTOM },
+    styles: { font: 'helvetica', fontSize: 8, cellPadding: 1.6, textColor: INK, lineColor: [209, 213, 219], lineWidth: 0.15, valign: 'middle' },
+    headStyles: { fillColor: accent, textColor: 255, fontStyle: 'bold', halign: 'center', fontSize: isReturn ? 7.5 : 8 },
+    columnStyles: Object.fromEntries(widths.map((w, i) => [i, { cellWidth: w, halign: i >= 3 ? 'right' : (i === 0 ? 'center' : 'left') }])),
+  });
+  y = doc.lastAutoTable.finalY + 6;
+
+  const ensure = (h) => { if (y + h > MIR_BOTTOM) { doc.addPage(); y = 20; } };
+
+  // Warehouse confirmations
+  const confirmations = isReturn
+    ? mir.items.filter((i) => i.status === 'confirmed').map((i) => [fmtDate(i.confirmedAt), pdfText(i.itemName),
+      `Usable ${qtyText(i.usableQuantity)}${i.damagedQuantity ? `, damaged ${qtyText(i.damagedQuantity)}` : ''}${i.missingQuantity ? `, missing ${qtyText(i.missingQuantity)}` : ''}`,
+      pdfText(i.confirmedByName), pdfText(i.confirmRemarks)])
+    : mir.items.flatMap((i) => (i.dispatches || []).map((d) => [fmtDate(d.dispatchDate || d.at), pdfText(i.itemName), `${qtyText(d.quantity)} ${i.unit || ''}`, pdfText(d.byName), pdfText(d.remarks)]));
+  ensure(18);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...INK);
+  doc.text('Warehouse Confirmation', 14, y);
+  y += 2;
+  if (confirmations.length) {
+    autoTable(doc, {
+      startY: y,
+      head: [['Date', 'Material', isReturn ? 'Received' : 'Dispatched', 'Confirmed By', 'Remarks']],
+      body: confirmations,
+      theme: 'grid',
+      margin: { left: 14, right: 14, bottom: 297 - MIR_BOTTOM },
+      styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 1.3, textColor: INK, lineColor: [209, 213, 219], lineWidth: 0.15 },
+      headStyles: { fillColor: [243, 244, 246], textColor: INK, fontStyle: 'bold' },
+      columnStyles: { 0: { cellWidth: 22 }, 1: { cellWidth: 50 }, 2: { cellWidth: 38 }, 3: { cellWidth: 32 } },
+    });
+    y = doc.lastAutoTable.finalY + 6;
+  } else {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(...MUTED);
+    doc.text('Not yet confirmed by the Warehouse.', 14, y + 4);
+    y += 10;
+  }
+
+  // Remarks
+  if (mir.remarks) {
+    const lines = doc.splitTextToSize(pdfText(mir.remarks), 176);
+    ensure(10 + lines.length * 4);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(...INK);
+    doc.text('Remarks / Work Details', 14, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text(lines, 14, y + 5);
+    y += 8 + lines.length * 4;
+  }
+
+  // Signatures
+  ensure(30);
+  y += 4;
+  // Sheets are raised by the Warehouse; those from before the move, by Purchase
+  const prepared = ['admin', 'director'].includes(mir.createdByRole) ? 'Prepared By'
+    : `Prepared By (${(mir.createdByDepartment || 'purchase') === 'warehouse' ? 'Warehouse' : 'Purchase'})`;
+  const boxes = isReturn
+    ? [[prepared, mir.createdByName], ['Received By (Warehouse)', ''], ['Authorised Signatory', '']]
+    : [[prepared, mir.createdByName], ['Issued By (Warehouse)', ''], ['Received By (Site)', '']];
+  boxes.forEach(([label, name], i) => {
+    const x = 14 + i * 61;
+    doc.setDrawColor(209, 213, 219);
+    doc.roundedRect(x, y, 56, 24, 1.5, 1.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED);
+    doc.text(label, x + 3, y + 5);
+    doc.line(x + 3, y + 17, x + 53, y + 17);
+    if (name) { doc.setTextColor(...INK); doc.text(pdfText(name), x + 3, y + 21); }
+  });
+
+  // The footer note must stay clear of the centred "Generated" date
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  const note = `OmTrax CRM · ${mir.mirNumber} · Job ${jobNo}`;
+  drawFooter(doc, doc.getTextWidth(note) <= 66 ? note : `OmTrax CRM · ${mir.mirNumber}`);
+  return doc;
+};
+
+/**
+ * Download an MIR sheet as PDF, or open it in a new tab to view / print.
+ * @param {Object} mir as GET /api/mir/:id returns it
+ * @param {{ open?: boolean }} options
+ */
+export const exportMirPdf = async (mir, { open = false } = {}) => {
+  const libs = await loadPdf();
+  const doc = buildMirPdf(mir, libs);
+  // Job Numbers may hold / and spaces, which cannot go in a file name
+  const safe = (v) => String(v || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  const name = `${safe(mir.mirNumber)}_${safe(mir.jobNumber) || 'job'}.pdf`;
+  if (open) {
+    const url = doc.output('bloburl');
+    const win = window.open(url, '_blank');
+    if (!win) doc.save(name); // pop-up blocked: download instead
+    return;
+  }
+  doc.save(name);
+};
+
+// --- Budgeted Cost Sheet -----------------------------------------------------
+
+const CS_ROSE = [190, 18, 60];      // rose-700, the Co-ordination colour (and the pink printed form)
+const CS_TINT = [255, 241, 242];    // rose-50 — section rows
+const CS_BOTTOM = 272;
+const csAmount = (n) => (n === null || n === undefined || n === ''
+  ? '' : Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
+/**
+ * Lay out a job's Budgeted Cost Sheet on A4, following the printed OM TRAX
+ * form: job details, sections (A)–(H) with Cost and Actual Cost, totals,
+ * Revenue and the Sales / Operations / Accounts / Director signatures.
+ *
+ * @param {{ job: Object, sheet: Object, sections: Array }} data the job, its saved
+ *   sheet (as the API returns it) and the section list from config/costSheet
+ * @param {{ jsPDF: Function, autoTable: Function }} libs
+ */
+export const buildCostSheetPdf = ({ job, sheet, sections }, { jsPDF, autoTable }) => {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const jobNo = pdfText(job.jobNumber);
+  drawHeader(doc, { title: 'BUDGETED COST SHEET', reference: `Job ${jobNo}`.slice(0, 60), date: sheet.sheetDate, accent: CS_ROSE });
+
+  // Company identity, as on the printed form
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(...INK);
+  doc.text(COMPANY.legalName, 14, 33);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED);
+  doc.text(`CIN NO: ${COMPANY.cin}`, 14, 37.5);
+  doc.text(COMPANY.billing.address, 14, 41.5);
+  doc.text('OM TRAX .02', 196, 33, { align: 'right' });
+
+  const lift = { yes: 'Yes', no: 'No' }[sheet.liftAvailable] || '-';
+  const liftBy = { omt: 'OMT', outsource: 'Outsource' }[sheet.liftArrangement] || '-';
+  const v = (x) => pdfText(x) || '-';
+  const top = 46;
+  const left = drawPanel(doc, { x: 14, y: top, w: 89, heading: 'Job Details', wrap: true, rows: [
+    ['Date', fmtDate(sheet.sheetDate)],
+    ['Job No.', jobNo],
+    ['Sales Person', v(sheet.salesPerson)],
+    ['Operation Person', v(sheet.operationPerson)],
+    ['Customer Name', v(job.clientName)],
+    ['Company Name', v(sheet.companyName)],
+    ['Volume', v(sheet.volume)],
+  ] });
+  const right = drawPanel(doc, { x: 107, y: top, w: 89, heading: 'Move Details', wrap: true, rows: [
+    ['Quotation No.', v(sheet.quotationNumber)],
+    ['Origin with Floor', v(sheet.originFloor)],
+    ['Destination with Floor', v(sheet.destinationFloor)],
+    ['Lift Availability', lift],
+    ['Lift (OMT / Outsource)', liftBy],
+    ['Outsource Vendor Name', v(sheet.outsourceVendorName)],
+  ] });
+  let y = Math.max(left, right) + 5;
+
+  // Cost particulars: a shaded row per section, then its lines
+  const lines = new Map((sheet.lines || []).map((l) => [l.key, l]));
+  const body = [];
+  const sectionRow = { fillColor: CS_TINT, fontStyle: 'bold' };
+  sections.forEach((s) => {
+    if (s.lines.length === 1) {
+      const l = lines.get(s.lines[0].key) || {};
+      body.push([`(${s.key}) ${s.title}`, pdfText(l.details), '', csAmount(l.cost), csAmount(l.actualCost)].map((content) => ({ content, styles: sectionRow })));
+      return;
+    }
+    body.push([`(${s.key}) ${s.title}`, '', s.measure || '', '', ''].map((content, i) => ({ content, styles: { ...sectionRow, ...(i === 2 ? { halign: 'center', fontSize: 7.5 } : {}) } })));
+    s.lines.forEach((def, i) => {
+      const l = lines.get(def.key) || {};
+      body.push([`   (${String.fromCharCode(97 + i)}) ${def.label}`, pdfText(l.details), s.measure ? pdfText(l.measure) : '', csAmount(l.cost), csAmount(l.actualCost)]);
+    });
+  });
+  body.push(['TOTAL', '', '', csAmount(sheet.totalCost || 0), csAmount(sheet.totalActualCost || 0)]
+    .map((content) => ({ content, styles: { fontStyle: 'bold', fillColor: [243, 244, 246] } })));
+  autoTable(doc, {
+    startY: y,
+    head: [['Particulars', 'Details', '', 'Cost (Rs.)', 'Actual Cost (Rs.)']],
+    body,
+    theme: 'grid',
+    showHead: 'everyPage',
+    margin: { left: 14, right: 14, bottom: 297 - CS_BOTTOM },
+    // Compact rows so a whole sheet — table, totals, Revenue, signatures —
+    // fits one A4 page, as the printed form does; longer text still wraps
+    styles: { font: 'helvetica', fontSize: 7, cellPadding: { top: 0.75, bottom: 0.75, left: 1.4, right: 1.4 }, textColor: INK, lineColor: [209, 213, 219], lineWidth: 0.15, valign: 'middle', overflow: 'linebreak' },
+    headStyles: { fillColor: CS_ROSE, textColor: 255, fontStyle: 'bold', halign: 'center', fontSize: 7.5, cellPadding: 1.1 },
+    columnStyles: {
+      0: { cellWidth: 79 }, 1: { cellWidth: 41 }, 2: { cellWidth: 20, halign: 'center' },
+      3: { cellWidth: 21, halign: 'right' }, 4: { cellWidth: 21, halign: 'right' },
+    },
+  });
+  y = doc.lastAutoTable.finalY + 3.5;
+  const ensure = (h) => { if (y + h > CS_BOTTOM) { doc.addPage(); y = 20; } };
+
+  // Totals — the three figures that matter, large
+  ensure(13);
+  const savings = Number(sheet.totalSavings || 0);
+  [
+    ['Total Cost', money(sheet.totalCost), [239, 246, 255], [30, 64, 175]],
+    ['Total Actual Cost', money(sheet.totalActualCost), [255, 251, 235], [146, 64, 14]],
+    ['Total Savings Amount', money(savings), savings < 0 ? [254, 242, 242] : [240, 253, 244], savings < 0 ? [185, 28, 28] : [21, 128, 61]],
+  ].forEach(([label, value, fill, ink], i) => {
+    const x = 14 + i * 61.33;
+    doc.setFillColor(...fill);
+    doc.setDrawColor(229, 231, 235);
+    doc.roundedRect(x, y, 59.33, 13, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED);
+    doc.text(label + (i === 2 ? '  (Cost - Actual)' : ''), x + 3, y + 4.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11.5);
+    doc.setTextColor(...ink);
+    doc.text(value, x + 3, y + 10.5);
+  });
+  y += 16;
+
+  // Revenue (wrapped at the size it is drawn at)
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  const details = sheet.revenueDetails ? doc.splitTextToSize(pdfText(sheet.revenueDetails), 174) : [];
+  const revH = details.length ? 9 + details.length * 3.6 : 9;
+  ensure(revH);
+  doc.setDrawColor(209, 213, 219);
+  doc.roundedRect(14, y, 182, revH, 1.5, 1.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...INK);
+  doc.text('Revenue :', 18, y + 5.8);
+  doc.text(sheet.revenueAmount === null || sheet.revenueAmount === undefined ? '-' : money(sheet.revenueAmount), 40, y + 5.8);
+  if (details.length) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text(details, 18, y + 10.5);
+  }
+  y += revH + 3.5;
+
+  // Signatures
+  ensure(17);
+  ['Sales', 'Operations', 'Accounts', 'Director'].forEach((label, i) => {
+    const x = 14 + i * 46;
+    doc.setDrawColor(209, 213, 219);
+    doc.roundedRect(x, y, 42, 17, 1.5, 1.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...INK);
+    doc.text(label, x + 3, y + 4.8);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED);
+    doc.line(x + 3, y + 12, x + 39, y + 12);
+    doc.text('Sign', x + 3, y + 15.3);
+  });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  const note = `OmTrax CRM · Budgeted Cost Sheet · Job ${jobNo}`;
+  drawFooter(doc, doc.getTextWidth(note) <= 66 ? note : 'OmTrax CRM · Budgeted Cost Sheet');
+  return doc;
+};
+
+/**
+ * Download a job's Budgeted Cost Sheet as PDF, or open it to view / print.
+ * @param {{ job: Object, sheet: Object, sections: Array }} data
+ */
+export const exportCostSheetPdf = async (data, { open = false } = {}) => {
+  const libs = await loadPdf();
+  const doc = buildCostSheetPdf(data, libs);
+  const safe = (v) => String(v || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  const name = `Budgeted-Cost-Sheet_${safe(data.job.jobNumber) || 'job'}.pdf`;
+  if (open) {
+    const url = doc.output('bloburl');
+    const win = window.open(url, '_blank');
+    if (!win) doc.save(name); // pop-up blocked: download instead
+    return;
+  }
+  doc.save(name);
 };

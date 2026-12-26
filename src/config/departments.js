@@ -31,6 +31,13 @@ export const DEPARTMENTS = [
     icon: 'M3 21V9l9-6 9 6v12M3 21h18M7 21v-8h10v8M7 17h10',
   },
   {
+    key: 'coordination',
+    label: 'Co-ordination',
+    description: 'Job Profiles and Job Numbers',
+    color: 'rose',
+    icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4',
+  },
+  {
     key: 'director',
     label: 'Director',
     description: 'Approve rate comparisons & review purchase orders',
@@ -76,6 +83,10 @@ export const ROLES_BY_DEPARTMENT = {
   warehouse: [
     { value: 'warehouse_manager', label: 'Warehouse Manager' },
     { value: 'branch_manager', label: 'Branch Manager' },
+  ],
+  coordination: [
+    { value: 'coordination_manager', label: 'Co-ordination Manager' },
+    { value: 'coordination_executive', label: 'Co-ordination Executive' },
   ],
   finance: [
     { value: 'finance_manager', label: 'Finance Manager' },
@@ -167,6 +178,7 @@ export const DEPARTMENT_HOME = {
   hr: '/hr/dashboard',
   purchase: '/purchase/dashboard',
   warehouse: '/warehouse/dashboard',
+  coordination: '/coordination/jobs',
   finance: '/finance/dashboard',
   operations: '/operations/dashboard',
   director: '/director/dashboard',
